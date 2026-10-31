@@ -1,0 +1,4 @@
+[env]
+# Dev-only override: point the app at .microapps in the project root.
+# `relative = true` resolves the path against this project, not the cwd.
+MICROAPPS_DATA_DIR = { value = ".microapps", relative = true }
