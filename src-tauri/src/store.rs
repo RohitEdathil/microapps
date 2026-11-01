@@ -1,7 +1,10 @@
 use std::{fs, io, path::Path};
 
+/// Directory under the data directory that contains one directory per app.
+pub const APPS_DIRECTORY: &str = "apps";
+
 /// Sub directories that make up the data store.
-const SUB_DIRECTORIES: &[&str] = &["apps"];
+const SUB_DIRECTORIES: &[&str] = &[APPS_DIRECTORY];
 
 /// Ensures every expected sub directory exists under `data_store_path`,
 /// creating any that are missing.
