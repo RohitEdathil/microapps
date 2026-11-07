@@ -8,7 +8,22 @@ export interface App {
   enabled_modules: string[];
 }
 
+/** An app plus the URL its sandboxed frontend is served from. */
+export interface LoadedApp {
+  app: App;
+  frontend_url: string;
+}
+
 /** Lists every app found in the apps directory of the data store. */
-export function listApps(): Promise<App[]> {
-  return invoke<App[]>("list_apps");
+export async function listApps(): Promise<App[]> {
+  return await invoke<App[]>("list_apps");
+}
+
+/**
+ * Loads a single app and resolves the URL of its frontend.
+ *
+ * The URL points at the `microapp://` protocol handled by the Rust backend.
+ */
+export async function loadApp(appId: string): Promise<LoadedApp> {
+  return await invoke<LoadedApp>("load_app", { appId });
 }

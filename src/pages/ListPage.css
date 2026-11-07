@@ -28,14 +28,21 @@
   list-style: none;
 }
 
+.app-grid > li {
+  display: flex;
+}
+
 .app-card {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 0.75rem;
   padding: 1.25rem;
   border: 1px solid rgba(15, 15, 15, 0.1);
   border-radius: 14px;
   background-color: #ffffff;
+  color: inherit;
+  text-decoration: none;
   box-shadow:
     0 1px 2px rgba(15, 15, 15, 0.04),
     0 12px 32px -22px rgba(15, 15, 15, 0.45);
@@ -53,6 +60,15 @@
     0 18px 40px -22px rgba(15, 15, 15, 0.5);
 }
 
+.app-card:focus-visible {
+  outline: 3px solid rgba(57, 108, 216, 0.35);
+  outline-offset: 2px;
+}
+
+.app-card:hover h2 {
+  color: #396cd8;
+}
+
 .app-card-header {
   display: flex;
   align-items: flex-start;
@@ -65,6 +81,7 @@
   font-size: 1.1rem;
   line-height: 1.3;
   text-align: left;
+  transition: color 160ms ease;
 }
 
 .app-description {
@@ -78,7 +95,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  margin: auto 0 0;
+  margin: 0;
   padding: 0.25rem 0 0;
   list-style: none;
 }
@@ -174,6 +191,10 @@
     box-shadow:
       0 2px 4px rgba(0, 0, 0, 0.25),
       0 18px 40px -22px rgba(0, 0, 0, 0.95);
+  }
+
+  .app-card:hover h2 {
+    color: #24c8db;
   }
 
   .module-pill {

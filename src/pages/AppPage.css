@@ -1,0 +1,207 @@
+.app-view {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+.app-view-error,
+.app-view-loading {
+  align-items: center;
+  justify-content: center;
+  background-color: #f6f6f6;
+}
+
+.app-view-error-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  box-sizing: border-box;
+  width: min(100% - 2rem, 30rem);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.app-view-error-content h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.app-view-error-content p {
+  margin: 0;
+  color: #6b6b6b;
+}
+
+/* Compact chrome above the app. */
+.app-view-header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0.7rem;
+  border-bottom: 1px solid rgba(15, 15, 15, 0.07);
+  background-color: #f7f8fa;
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.03);
+}
+
+.app-view-title {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  color: #353b45;
+}
+
+.app-view-back {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  color: inherit;
+  opacity: 0.62;
+  pointer-events: auto;
+  text-decoration: none;
+  transition:
+    background-color 160ms ease,
+    opacity 160ms ease;
+}
+
+.app-view-back svg {
+  display: block;
+}
+
+.app-view-back:hover {
+  background-color: rgba(15, 15, 15, 0.11);
+  opacity: 1;
+}
+
+.app-view-back:focus-visible {
+  outline: 2px solid rgba(57, 108, 216, 0.45);
+  outline-offset: 2px;
+  opacity: 1;
+}
+
+.app-view-title h1 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  opacity: 0.7;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The iframe owns the entire viewport. */
+.app-view-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+.app-view-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background-color: #ffffff;
+}
+
+.app-view-frame-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  background-color: #f6f6f6;
+  color: #6b6b6b;
+  font-size: 0.9rem;
+}
+
+.app-view-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  box-sizing: border-box;
+  width: min(100% - 2rem, 30rem);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.app-view-status p {
+  margin: 0;
+  color: #6b6b6b;
+}
+
+.app-view-link {
+  color: #396cd8;
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.app-view-link:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-color-scheme: dark) {
+  .app-view {
+    background-color: #121418;
+  }
+
+  .app-view-error,
+  .app-view-loading {
+    background-color: #2f2f2f;
+  }
+
+  .app-view-error-content p {
+    color: #b0b0b0;
+  }
+
+  .app-view-header {
+    border-bottom-color: rgba(255, 255, 255, 0.07);
+    background-color: #1a1d23;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  .app-view-title {
+    color: #e7eaf0;
+  }
+
+  .app-view-back:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+  }
+
+  .app-view-frame,
+  .app-view-iframe {
+    background-color: #121418;
+  }
+
+  .app-view-frame-loading {
+    background-color: #2f2f2f;
+    color: #b0b0b0;
+  }
+
+  .app-view-status p {
+    color: #b0b0b0;
+  }
+}

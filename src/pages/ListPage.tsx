@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { appRoute } from "../router";
 import { listApps, type App } from "../services/apps";
 import "./ListPage.css";
 
@@ -51,24 +52,26 @@ function ListPage() {
       ) : (
         <ul className="app-grid">
           {apps.map((app) => (
-            <li key={app.id} className="app-card">
-              <div className="app-card-header">
-                <h2>{app.name}</h2>
-              </div>
+            <li key={app.id}>
+              <a className="app-card" href={`#${appRoute(app.id)}`}>
+                <div className="app-card-header">
+                  <h2>{app.name}</h2>
+                </div>
 
-              <p className="app-description">
-                {app.description || "No description provided."}
-              </p>
+                <p className="app-description">
+                  {app.description || "No description provided."}
+                </p>
 
-              {app.enabled_modules.length > 0 && (
-                <ul className="module-list" aria-label="Enabled modules">
-                  {app.enabled_modules.map((module) => (
-                    <li key={module} className="module-pill">
-                      {module}
-                    </li>
-                  ))}
-                </ul>
-              )}
+                {app.enabled_modules.length > 0 && (
+                  <ul className="module-list" aria-label="Enabled modules">
+                    {app.enabled_modules.map((module) => (
+                      <li key={module} className="module-pill">
+                        {module}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </a>
             </li>
           ))}
         </ul>

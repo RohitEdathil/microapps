@@ -1,29 +1,22 @@
-import type { ComponentType } from "react";
-
-import ListPage from "./pages/ListPage";
-import { useRoute } from "./router";
+import { useRouter } from "./router";
 import "./App.css";
 
-const routes: Record<string, ComponentType> = {
-  "/": ListPage,
-};
-
 function App() {
-  const route = useRoute();
-  const Page = routes[route];
+  const router = useRouter();
+  const page = router.getPage();
 
-  if (!Page) {
+  if (!page) {
     return (
       <main className="container">
         <h1>Page not found</h1>
         <p>
-          <a href="#/">Back to apps</a>
+          <a href="#/list">Back to apps</a>
         </p>
       </main>
     );
   }
 
-  return <Page />;
+  return page;
 }
 
 export default App;

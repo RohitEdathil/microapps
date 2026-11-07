@@ -1,18 +1,38 @@
-import { useEffect, useState } from "react";
+import { createElement, useEffect, useState, type ComponentType } from "react";
 
-const DEFAULT_ROUTE = "/";
+import AppPage from "./pages/AppPage";
+import ListPage from "./pages/ListPage";
+
+/**
+ * Routing is hash-based, so Tauri's static asset serving never needs
+ * server-side route handling.
+ *
+ * The URL fragment holds the route:
+ *
+ *   #/list
+ *   #/app?appId=first-app
+ *
+ * The path selects the page from `routes`, and the query string is passed to
+ * that page as string props.
+ */
+export type PageProps = Record<string, string>;
+
+const routes: Record<string, ComponentType<PageProps>> = {
+  "/list": ListPage,
+  "/app": AppPage,
+};
+
+const DEFAULT_ROUTE = "/list";
 
 function currentRoute(): string {
   return window.location.hash.slice(1) || DEFAULT_ROUTE;
 }
 
-/**
- * Minimal hash-based router.
- *
- * Hash routes work with Tauri's static asset serving, so navigating never
- * needs server-side route handling.
- */
-export function useRoute(): string {
+export function appRoute(appId: string): string {
+  return `/app?${new URLSearchParams({ appId })}`;
+}
+
+export function useRouter() {
   const [route, setRoute] = useState(currentRoute);
 
   useEffect(() => {
@@ -21,10 +41,17 @@ export function useRoute(): string {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  return route;
-}
+  return {
+    getPage() {
+      const [path, query] = route.split("?");
+      const Page = routes[path];
 
-/** Navigates to a route, e.g. `navigate("/apps/first-app")`. */
-export function navigate(route: string): void {
-  window.location.hash = route;
+      if (!Page) {
+        return null;
+      }
+
+      const props = Object.fromEntries(new URLSearchParams(query));
+      return createElement(Page, props);
+    },
+  };
 }

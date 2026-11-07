@@ -1,7 +1,15 @@
-# Tauri + React + Typescript
+# microapps
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+A self-contained app runtime. Each micro app is a directory in the data store
+and can ship a frontend (HTML, CSS and JavaScript) plus Python code that the
+runtime executes in isolation.
 
-## Recommended IDE Setup
+## Development
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+```sh
+pnpm install
+pnpm tauri dev
+```
+
+During development the data store is `.microapps`, so the sample `first-app`
+appears in the app list.
