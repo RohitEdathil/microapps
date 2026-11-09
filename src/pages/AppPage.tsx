@@ -82,7 +82,7 @@ function AppPage({ appId }: PageProps) {
     );
   }
 
-  const { app, frontend_url: frontendUrl } = loaded;
+  const { app, source_url: sourceUrl } = loaded;
 
   return (
     <main className="app-view">
@@ -116,7 +116,7 @@ function AppPage({ appId }: PageProps) {
         )}
 
         {/*
-          The frontend is untrusted code. The sandbox intentionally allows
+          The app source is untrusted code. The sandbox intentionally allows
           scripts but nothing else: no same-origin access, forms, popups,
           downloads, top navigation or host permissions.
         */}
@@ -124,7 +124,7 @@ function AppPage({ appId }: PageProps) {
           ref={attachFrame}
           className="app-view-iframe"
           title={`${app.name} app`}
-          src={frontendUrl}
+          src={sourceUrl}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           allow=""

@@ -7,10 +7,10 @@ export interface App {
   description: string;
 }
 
-/** An app plus the URL its sandboxed frontend is served from. */
+/** An app plus the URL its source is served from. */
 export interface LoadedApp {
   app: App;
-  frontend_url: string;
+  source_url: string;
 }
 
 /** Lists every app found in the apps directory of the data store. */
@@ -19,7 +19,7 @@ export async function listApps(): Promise<App[]> {
 }
 
 /**
- * Loads a single app and resolves the URL of its frontend.
+ * Loads a single app and resolves the URL of its source.
  *
  * The URL points at the `microapp://` protocol handled by the Rust backend.
  */

@@ -11,7 +11,7 @@ use tower_http::services::ServeDir;
 
 use crate::apps::AppService;
 
-/// URI scheme used to serve app frontends to sandboxed iframes.
+/// URI scheme used to serve app sources to sandboxed iframes.
 pub const SCHEME: &str = "microapp";
 
 /// Entry point served when the request path names only an app.
@@ -21,11 +21,11 @@ pub const INDEX_FILE: &str = "index.html";
 ///
 /// App ids are URL-safe by construction (see `AppService::app_dir`), so the id
 /// can be inserted into the path directly.
-pub fn build_frontend_url(app_id: &str) -> String {
+pub fn build_source_url(app_id: &str) -> String {
     format!("{}/{app_id}/{INDEX_FILE}", base_url())
 }
 
-/// Base URL of the app frontend protocol on the current platform.
+/// Base URL of the app source protocol on the current platform.
 ///
 /// Windows and Android serve custom schemes from `<scheme>.localhost` over
 /// HTTP, while macOS, iOS and Linux use `<scheme>://localhost`.
@@ -65,19 +65,19 @@ async fn serve_request(service: &AppService, mut request: Request<Vec<u8>>) -> R
     let request_path = request.uri().path().to_owned();
 
     let Some((app_id, path)) = split_request_path(&request_path) else {
-        return error_response(StatusCode::BAD_REQUEST, "invalid frontend path");
+        return error_response(StatusCode::BAD_REQUEST, "invalid source path");
     };
 
-    let root = match service.frontend_dir(&app_id) {
+    let root = match service.source_dir(&app_id) {
         Ok(root) => root,
         Err(error) => {
-            log::warn!("failed to serve frontend path `{request_path}`: {error}");
-            return error_response(StatusCode::NOT_FOUND, "frontend file not found");
+            log::warn!("failed to serve source path `{request_path}`: {error}");
+            return error_response(StatusCode::NOT_FOUND, "source file not found");
         }
     };
 
     let Ok(uri) = path.parse::<Uri>() else {
-        return error_response(StatusCode::BAD_REQUEST, "invalid frontend path");
+        return error_response(StatusCode::BAD_REQUEST, "invalid source path");
     };
     *request.uri_mut() = uri;
 
@@ -88,7 +88,7 @@ async fn serve_request(service: &AppService, mut request: Request<Vec<u8>>) -> R
 
     if response.status().is_server_error() {
         log::warn!(
-            "failed to serve frontend path `{request_path}`: {}",
+            "failed to serve source path `{request_path}`: {}",
             response.status()
         );
     }
@@ -97,10 +97,10 @@ async fn serve_request(service: &AppService, mut request: Request<Vec<u8>>) -> R
     let body = match body.collect().await {
         Ok(body) => body.to_bytes(),
         Err(error) => {
-            log::warn!("failed to read frontend path `{request_path}`: {error}");
+            log::warn!("failed to read source path `{request_path}`: {error}");
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to read frontend file",
+                "failed to read source file",
             );
         }
     };
@@ -157,7 +157,7 @@ fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
 ///
 /// The app iframe is sandboxed without `allow-same-origin`, so its document
 /// origin is opaque. `'self'` alone is therefore not enough to allow the
-/// frontend's own files; the protocol origin is listed explicitly.
+/// app's own files; the protocol origin is listed explicitly.
 fn app_csp() -> String {
     let source = asset_source();
 
@@ -174,7 +174,7 @@ fn app_csp() -> String {
     )
 }
 
-/// CSP source that matches the protocol serving this platform's frontends.
+/// CSP source that matches the protocol serving this platform's app assets.
 fn asset_source() -> &'static str {
     if cfg!(any(windows, target_os = "android")) {
         "http://microapp.localhost"
@@ -211,15 +211,15 @@ mod tests {
     }
 
     #[test]
-    fn serves_files_under_the_app_frontend() {
+    fn serves_files_under_the_app_source() {
         let data_dir = temp_data_dir();
         let app_dir = data_dir.join("apps").join("first-app");
-        let frontend_dir = app_dir.join("src").join("frontend");
+        let source_dir = app_dir.join("src");
 
-        std::fs::create_dir_all(&frontend_dir).expect("create frontend dir");
+        std::fs::create_dir_all(&source_dir).expect("create source dir");
         std::fs::write(app_dir.join("metadata.json"), r#"{"name":"First App"}"#)
             .expect("write metadata");
-        std::fs::write(frontend_dir.join(INDEX_FILE), b"<h1>hello</h1>").expect("write index");
+        std::fs::write(source_dir.join(INDEX_FILE), b"<h1>hello</h1>").expect("write index");
         std::fs::write(data_dir.join("apps").join("secret.txt"), b"secret").expect("write secret");
 
         let service = AppService::new(&Config {

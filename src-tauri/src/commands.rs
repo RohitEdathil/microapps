@@ -10,30 +10,30 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![list_apps, load_app]
 }
 
-/// Tauri command that exposes [`AppService::list`] to the frontend.
+/// Tauri command that exposes [`AppService::list`] to the host UI.
 #[tauri::command]
 pub async fn list_apps(service: State<'_, AppService>) -> Result<Vec<App>, String> {
     service.list().await.map_err(|error| error.to_string())
 }
 
-/// An app together with the URL its sandboxed frontend is served from.
+/// An app together with the URL its source is served from.
 #[derive(Debug, Serialize)]
 pub struct LoadedApp {
     pub app: App,
-    pub frontend_url: String,
+    pub source_url: String,
 }
 
-/// Tauri command that loads one app and resolves its frontend URL.
+/// Tauri command that loads one app and resolves its source URL.
 #[tauri::command]
 pub async fn load_app(app_id: String, service: State<'_, AppService>) -> Result<LoadedApp, String> {
     let app = service
         .get(&app_id)
         .await
         .map_err(|error| error.to_string())?;
-    let frontend_url = service
+    let source_url = service
         .get_app_url(&app_id)
         .await
         .map_err(|error| error.to_string())?;
 
-    Ok(LoadedApp { app, frontend_url })
+    Ok(LoadedApp { app, source_url })
 }

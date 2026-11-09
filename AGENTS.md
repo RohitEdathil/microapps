@@ -5,9 +5,9 @@ Guidance for coding agents working in this repository.
 ## Project
 
 `microapps` is a Tauri 2 desktop runtime for self-contained apps. Each app is a
-directory in the data store with a `metadata.json` and frontend files under
-`src/frontend`. The host UI lists apps and mounts an app's frontend in a
-sandboxed iframe served by a custom protocol.
+directory in the data store with a `metadata.json` and app files directly
+under `src`. The host UI lists apps and mounts an app's source in a sandboxed
+iframe served by a custom protocol.
 
 - Host UI: React 19 + TypeScript + Vite (`src/`)
 - Runtime: Rust 2024 + Tauri 2 (`src-tauri/src/`)
@@ -24,7 +24,7 @@ sandboxed iframe served by a custom protocol.
 | Run the app | `pnpm tauri dev` |
 | Release build | `pnpm tauri build` |
 
-There is no frontend linter or test runner configured. `pnpm build` runs `tsc`
+There is no host UI linter or test runner configured. `pnpm build` runs `tsc`
 and Vite, so it is the type-check and build gate. Keep `cargo fmt` clean and
 make sure `cargo test` passes after Rust changes.
 
@@ -52,8 +52,8 @@ src-tauri/
 └── src/
     ├── lib.rs        Builder, plugins, protocol registration, setup
     ├── commands.rs   Tauri command handlers
-    ├── apps.rs       AppService: list/get/frontend_dir/get_app_url
-    ├── frontend.rs   microapp:// protocol (ServeDir + CSP)
+    ├── apps.rs       AppService: list/get/source_dir/get_app_url
+    ├── source.rs     microapp:// protocol (ServeDir + CSP)
     ├── config.rs     MICROAPPS_DATA_DIR / platform data dir
     └── store.rs      Data store directory initialization
 ```
@@ -63,7 +63,7 @@ Data store layout:
 ```
 <data-dir>/apps/<app-id>/
 ├── metadata.json
-└── src/frontend/
+└── src/
     ├── index.html
     ├── app.js
     └── styles.css
@@ -96,13 +96,13 @@ there are local data, not source changes.
 - Commands and `AppService` methods are `async`; file I/O uses `tokio::fs`.
   Convert `io::Error` to `String` only at the command boundary.
 - `AppService::get_app_url` validates that the app's `index.html` exists and
-  returns the protocol URL. `load_app` returns `LoadedApp { app, frontend_url }`.
+  returns the protocol URL. `load_app` returns `LoadedApp { app, source_url }`.
 
-### Frontend protocol and sandboxing
+### App source protocol and sandboxing
 
-- `frontend.rs` serves `/<app-id>/<rest>` from
-  `<data-dir>/apps/<app-id>/src/frontend`. It extracts the app id, validates it
-  via `AppService::frontend_dir`, rewrites the URI to `/<rest>`, and delegates
+- `source.rs` serves `/<app-id>/<rest>` from
+  `<data-dir>/apps/<app-id>/src`. It extracts the app id, validates it
+  via `AppService::source_dir`, rewrites the URI to `/<rest>`, and delegates
   to `tower_http::services::ServeDir`.
 - `ServeDir` handles traversal rejection, `index.html`, MIME types, ranges and
   conditional requests. Symlink containment is deliberately not checked:
@@ -126,7 +126,7 @@ there are local data, not source changes.
   `app.path().resolve("resources/base_app", BaseDirectory::Resource)`. In
   development Tauri copies them to `target/<profile>/resources`.
 - `base_app` is the template copied into `<data-dir>/apps/<app-id>` when an app
-  is created. Its `src/frontend/bridge.js` is read-only for app builders: do
+  is created. Its `src/bridge.js` is read-only for app builders: do
   not edit it, and keep it in sync with the host bridge in
   `src/services/bridge.ts`.
 - `instructions.md` is the guideline document given to agents that build apps.
@@ -139,16 +139,16 @@ there are local data, not source changes.
   app creation flow.
 - Keep TS types in `src/services/apps.ts` in sync with the Rust structs. Serde
   uses the Rust field names, so fields are snake_case (for example,
-  `frontend_url`).
+  `source_url`).
 - Tauri command wrappers in `src/services/apps.ts` should remain `async`/`await`.
-- Prefer `async`/`await` over `.then()`/`.catch()` chains in frontend code.
+- Prefer `async`/`await` over `.then()`/`.catch()` chains in host UI code.
 - Prefer adding a page under `src/pages/` and a route in `router.ts` over
   putting logic in `App.tsx`.
 - `README.md` is user-maintained. Do not modify it unless explicitly asked.
 - Do not edit generated or local-only paths: `dist/`, `node_modules/`,
   `.microapps/`, and `src-tauri/target/`.
 - Do not edit files marked read-only inside an app, such as
-  `src/frontend/bridge.js`; they are provided and replaced by the runtime.
+  `src/bridge.js`; they are provided and replaced by the runtime.
 
 ## Adding a Tauri command
 
@@ -160,7 +160,7 @@ there are local data, not source changes.
 
 ## Testing notes
 
-- Rust tests live in `src-tauri/src/frontend.rs` and create temporary data
+- Rust tests live in `src-tauri/src/source.rs` and create temporary data
   directories under the system temp directory. Clean up temp dirs in each test.
-- Frontend testing is currently manual via `pnpm tauri dev`; there is no test
+- Host UI testing is currently manual via `pnpm tauri dev`; there is no test
   runner to add tests to yet.

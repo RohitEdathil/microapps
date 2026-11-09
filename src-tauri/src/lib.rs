@@ -1,7 +1,7 @@
 pub mod apps;
 pub mod commands;
 pub mod config;
-pub mod frontend;
+pub mod source;
 pub mod store;
 
 use std::error::Error;
@@ -15,7 +15,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
-        .register_asynchronous_uri_scheme_protocol(frontend::SCHEME, frontend::serve)
+        .register_asynchronous_uri_scheme_protocol(source::SCHEME, source::serve)
         .setup(setup)
         .invoke_handler(commands::handler())
         .run(tauri::generate_context!())

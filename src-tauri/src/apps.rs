@@ -7,16 +7,13 @@ use log::warn;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
-use crate::{config::Config, frontend, store::APPS_DIRECTORY};
+use crate::{config::Config, source, store::APPS_DIRECTORY};
 
 /// File inside each app directory that describes the app.
 const METADATA_FILE: &str = "metadata.json";
 
 /// Directory inside an app that holds the generated source code.
 const SOURCE_DIRECTORY: &str = "src";
-
-/// Directory inside an app's source tree that holds its frontend.
-const FRONTEND_DIRECTORY: &str = "frontend";
 
 /// An installed micro app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,29 +134,26 @@ impl AppService {
         read_app(&app_dir, &metadata_path).await
     }
 
-    /// Absolute directory that contains an app's frontend files.
-    pub fn frontend_dir(&self, id: &str) -> io::Result<PathBuf> {
-        Ok(self
-            .app_dir(id)?
-            .join(SOURCE_DIRECTORY)
-            .join(FRONTEND_DIRECTORY))
+    /// Absolute directory that contains an app's source files.
+    pub fn source_dir(&self, id: &str) -> io::Result<PathBuf> {
+        Ok(self.app_dir(id)?.join(SOURCE_DIRECTORY))
     }
 
-    /// Resolves the URL of an app's frontend, verifying that it exists.
+    /// Resolves the URL of an app's source, verifying that it exists.
     pub async fn get_app_url(&self, id: &str) -> io::Result<String> {
-        let index_path = self.frontend_dir(id)?.join(frontend::INDEX_FILE);
+        let index_path = self.source_dir(id)?.join(source::INDEX_FILE);
 
         if !is_file(&index_path).await {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
-                    "app `{id}` has no frontend (expected `{}`)",
+                    "app `{id}` has no source (expected `{}`)",
                     index_path.display()
                 ),
             ));
         }
 
-        Ok(frontend::build_frontend_url(id))
+        Ok(source::build_source_url(id))
     }
 
     /// Resolves an app id to its directory, rejecting ids that could escape
