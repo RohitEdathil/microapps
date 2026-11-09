@@ -5,7 +5,6 @@ export interface App {
   id: string;
   name: string;
   description: string;
-  enabled_modules: string[];
 }
 
 /** An app plus the URL its sandboxed frontend is served from. */

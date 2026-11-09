@@ -47,11 +47,11 @@ Load `bridge.js` before your own scripts and use it for everything:
 ```js
 const app = await window.microapps.ready;
 
-console.log(app.name, app.enabled_modules);
+console.log(app.name, app.description);
 ```
 
 - `window.microapps.ready` resolves with the app metadata (`id`, `name`,
-  `description`, `enabled_modules`).
+  `description`).
 - When the page is opened outside the runtime (for example, a plain browser
   preview), `ready` resolves to `null`.
 - Never call `window.parent.postMessage` yourself and never listen for
@@ -91,14 +91,12 @@ Policy with every response.
 ```json
 {
   "name": "My App",
-  "desc": "What the app does.",
-  "modules": []
+  "desc": "What the app does."
 }
 ```
 
 - `name` is required and shown in the host UI.
 - `desc` is optional (`description` is accepted as an alias).
-- `modules` is an optional array of enabled module names.
 - The app id is the directory name and accepts only ASCII letters, digits,
   `-`, `.`, `_` and `~`.
 

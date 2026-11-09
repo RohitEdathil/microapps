@@ -21,7 +21,6 @@
    * @property {string} id
    * @property {string} name
    * @property {string} description
-   * @property {string[]} enabled_modules
    */
 
   let resolveReady;

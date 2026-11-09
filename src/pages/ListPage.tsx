@@ -61,16 +61,6 @@ function ListPage() {
                 <p className="app-description">
                   {app.description || "No description provided."}
                 </p>
-
-                {app.enabled_modules.length > 0 && (
-                  <ul className="module-list" aria-label="Enabled modules">
-                    {app.enabled_modules.map((module) => (
-                      <li key={module} className="module-pill">
-                        {module}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </a>
             </li>
           ))}

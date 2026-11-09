@@ -25,8 +25,6 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub description: String,
-    /// Modules enabled for this app.
-    pub enabled_modules: Vec<String>,
 }
 
 /// Shape of an app's `metadata.json` file.
@@ -35,8 +33,6 @@ struct AppMetadata {
     name: String,
     #[serde(default, rename = "desc", alias = "description")]
     description: String,
-    #[serde(default)]
-    modules: Vec<String>,
 }
 
 /// Service for reading apps from the data store.
@@ -242,6 +238,5 @@ async fn read_app(app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
         id: id.to_owned(),
         name: metadata.name,
         description: metadata.description,
-        enabled_modules: metadata.modules,
     })
 }

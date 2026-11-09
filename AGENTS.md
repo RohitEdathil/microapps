@@ -138,7 +138,7 @@ there are local data, not source changes.
   without percent-encoding. There is a TODO to move this validation into the
   app creation flow.
 - Keep TS types in `src/services/apps.ts` in sync with the Rust structs. Serde
-  uses the Rust field names, so fields are snake_case (`enabled_modules`,
+  uses the Rust field names, so fields are snake_case (for example,
   `frontend_url`).
 - Tauri command wrappers in `src/services/apps.ts` should remain `async`/`await`.
 - Prefer `async`/`await` over `.then()`/`.catch()` chains in frontend code.

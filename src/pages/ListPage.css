@@ -91,24 +91,6 @@
   line-height: 1.5;
 }
 
-.module-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: 0;
-  padding: 0.25rem 0 0;
-  list-style: none;
-}
-
-.module-pill {
-  padding: 0.25rem 0.6rem;
-  border-radius: 999px;
-  background-color: #eef3ff;
-  color: #2d5bb8;
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-
 .empty-state {
   padding: 3rem 1.5rem;
   border: 1px dashed #d0d0d0;
@@ -195,11 +177,6 @@
 
   .app-card:hover h2 {
     color: #24c8db;
-  }
-
-  .module-pill {
-    background-color: rgba(36, 200, 219, 0.12);
-    color: #7fe3ef;
   }
 
   .empty-state {
