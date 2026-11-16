@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { appRoute } from "../router";
-import { listApps, type App } from "../services/apps";
+import { appRoute } from "../../router";
+import { listApps, type App } from "../../services/apps";
 import "./ListPage.css";
 
 function ListPage() {

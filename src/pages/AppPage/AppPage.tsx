@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { loadApp, type LoadedApp } from "../services/apps";
-import { AppBridge } from "../services/bridge";
-import type { PageProps } from "../router";
+import { loadApp, type LoadedApp } from "../../services/apps";
+import { AppBridge } from "../../services/bridge";
+import type { PageProps } from "../../router";
 import "./AppPage.css";
 
 function AppPage({ appId }: PageProps) {
