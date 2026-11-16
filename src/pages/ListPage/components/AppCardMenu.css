@@ -1,0 +1,98 @@
+.app-card-menu {
+  position: absolute;
+  top: 0.85rem;
+  right: 0.85rem;
+}
+
+.app-card-menu .app-card-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border-radius: 999px;
+  color: #6b6b6b;
+  opacity: 0.65;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+.app-card-menu .app-card-menu-trigger:hover {
+  border-color: transparent;
+  background-color: rgba(15, 15, 15, 0.07);
+  color: #0f0f0f;
+  opacity: 1;
+}
+
+.app-card-menu .app-card-menu-trigger:active {
+  background-color: rgba(15, 15, 15, 0.12);
+}
+
+.app-card-menu .app-card-menu-trigger:focus-visible,
+.app-card:hover .app-card-menu-trigger,
+.app-card-menu .app-card-menu-trigger[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.app-card-menu .app-card-menu-trigger svg {
+  display: block;
+}
+
+.app-card-menu-popover {
+  min-width: 8.5rem;
+  padding: 0.3rem;
+}
+
+.app-card-menu-popover .app-card-menu-item {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  border-radius: 7px;
+  background-color: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: left;
+  box-shadow: none;
+}
+
+.app-card-menu-popover .app-card-menu-item:hover,
+.app-card-menu-popover .app-card-menu-item:focus-visible {
+  border-color: transparent;
+  background-color: transparent;
+  color: #b23b3b;
+}
+
+.app-card-menu-popover .app-card-menu-item:focus-visible {
+  outline: 2px solid rgba(178, 59, 59, 0.5);
+  outline-offset: -2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .app-card-menu .app-card-menu-trigger {
+    color: #b0b0b0;
+  }
+
+  .app-card-menu .app-card-menu-trigger:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+    color: #f6f6f6;
+  }
+
+  .app-card-menu .app-card-menu-trigger:active {
+    background-color: rgba(255, 255, 255, 0.16);
+  }
+
+  .app-card-menu-popover .app-card-menu-item:hover,
+  .app-card-menu-popover .app-card-menu-item:focus-visible {
+    background-color: transparent;
+    color: #ff9a9a;
+  }
+
+  .app-card-menu-popover .app-card-menu-item:focus-visible {
+    outline-color: rgba(220, 90, 90, 0.6);
+  }
+}

@@ -1,0 +1,98 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-weight: 600;
+}
+
+.button svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.button-primary,
+.button-danger {
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 2px 2px rgba(15, 15, 15, 0.12);
+}
+
+.button-primary {
+  background-color: #396cd8;
+}
+
+.button-primary:hover {
+  border-color: transparent;
+  background-color: #2f5cbb;
+}
+
+.button-primary:active {
+  border-color: transparent;
+  background-color: #274ea0;
+}
+
+.button-danger {
+  background-color: #b23b3b;
+}
+
+.button-danger:hover {
+  border-color: transparent;
+  background-color: #9c3232;
+}
+
+.button-danger:active {
+  border-color: transparent;
+  background-color: #872b2b;
+}
+
+.button-secondary {
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.button-secondary:hover {
+  border-color: rgba(15, 15, 15, 0.18);
+  background-color: rgba(15, 15, 15, 0.04);
+}
+
+.button-primary:disabled,
+.button-danger:disabled,
+.button-secondary:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.button-primary:focus-visible,
+.button-danger:focus-visible,
+.button-secondary:focus-visible {
+  outline: 3px solid rgba(57, 108, 216, 0.35);
+  outline-offset: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .button-primary {
+    background-color: #24c8db;
+    color: #0b1114;
+  }
+
+  .button-primary:hover {
+    background-color: #1fb3c4;
+  }
+
+  .button-primary:active {
+    background-color: #1aa0b0;
+  }
+
+  .button-secondary {
+    border-color: transparent;
+    background-color: transparent;
+    color: inherit;
+  }
+
+  .button-secondary:hover {
+    border-color: rgba(255, 255, 255, 0.2);
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+}

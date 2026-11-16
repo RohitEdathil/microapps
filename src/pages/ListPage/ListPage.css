@@ -6,7 +6,7 @@
 
 .page-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
   margin-bottom: 2rem;
@@ -17,6 +17,10 @@
   font-size: clamp(2rem, 4vw, 2.75rem);
   line-height: 1.1;
   text-align: left;
+}
+
+.page-header .button {
+  padding: 0.5em 0.9em;
 }
 
 .app-grid {
@@ -33,6 +37,7 @@
 }
 
 .app-card {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -60,24 +65,32 @@
     0 18px 40px -22px rgba(15, 15, 15, 0.5);
 }
 
-.app-card:focus-visible {
+.app-card:hover,
+.app-card:focus-within {
+  z-index: 1;
+}
+
+.app-card-link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.app-card-link:focus-visible {
   outline: 3px solid rgba(57, 108, 216, 0.35);
   outline-offset: 2px;
 }
 
-.app-card:hover h2 {
+.app-card-link:hover h2 {
   color: #396cd8;
 }
 
-.app-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.app-card-header h2 {
+.app-card-link h2 {
   margin: 0;
+  padding-right: 2.25rem;
   font-size: 1.1rem;
   line-height: 1.3;
   text-align: left;
@@ -175,7 +188,7 @@
       0 18px 40px -22px rgba(0, 0, 0, 0.95);
   }
 
-  .app-card:hover h2 {
+  .app-card-link:hover h2 {
     color: #24c8db;
   }
 

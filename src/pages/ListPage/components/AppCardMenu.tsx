@@ -1,0 +1,51 @@
+import { useState } from "react";
+
+import Button from "../../../components/Button";
+import Popover from "../../../components/Popover";
+import { MoreHorizontalIcon } from "../../../icons";
+import "./AppCardMenu.css";
+
+interface AppCardMenuProps {
+  appName: string;
+  onDelete: () => void;
+}
+
+function AppCardMenu({ appName, onDelete }: AppCardMenuProps) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="app-card-menu">
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+        role="menu"
+        label={`Options for ${appName}`}
+        align="end"
+        className="app-card-menu-popover"
+        trigger={(props) => (
+          <Button
+            {...props}
+            variant="secondary"
+            className="app-card-menu-trigger"
+            aria-label={`More options for ${appName}`}
+          >
+            <MoreHorizontalIcon />
+          </Button>
+        )}
+      >
+        <Button
+          role="menuitem"
+          className="app-card-menu-item"
+          onClick={() => {
+            setOpen(false);
+            onDelete();
+          }}
+        >
+          Delete
+        </Button>
+      </Popover>
+    </div>
+  );
+}
+
+export default AppCardMenu;

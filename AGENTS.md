@@ -35,15 +35,21 @@ make sure `cargo test` passes after Rust changes.
 
 ```
 src/
-├── main.tsx          React entry point
-├── App.tsx           Router host + not-found fallback
-├── router.ts         Hash routing, route table, query-param props
+├── main.tsx              React entry point
+├── App.tsx               Router host + not-found fallback
+├── router.ts             Hash routing, route table, query-param props
+├── components/           Shared host UI components
+│   ├── Button/           Button variants + ref forwarding
+│   ├── Dialog/           Modal dialog and action contract
+│   └── Popover/          Controlled anchored popover
+├── icons/                Shared SVG icon components
 ├── pages/
-│   ├── ListPage.tsx  App grid
-│   └── AppPage.tsx   Sandboxed app iframe
+│   ├── ListPage/         App grid and create/delete flows
+│   │   └── components/   AppCardMenu, CreateAppDialog, DeleteAppDialog
+│   └── AppPage/          Sandboxed app iframe
 └── services/
-    ├── apps.ts       Typed wrappers around Tauri commands
-    └── bridge.ts     Host side of the app postMessage bridge
+    ├── apps.ts           Typed wrappers around Tauri commands
+    └── bridge.ts         Host side of the app postMessage bridge
 
 src-tauri/
 ├── resources/        Bundled runtime resources
@@ -86,6 +92,25 @@ there are local data, not source changes.
   props and parse/validate anything else themselves.
 - `router.ts` must stay a `.ts` file. It uses `createElement(Page, props)`
   rather than JSX.
+
+### Host UI components
+
+- Shared components live under `src/components/<Name>/` with a default export,
+  an `index.ts` barrel, and a co-located CSS file. Page-specific components
+  live under `src/pages/<Page>/components/`.
+- Use `Button` for host UI buttons instead of raw `<button>`. It defaults to
+  `type="button"` and supports `primary`, `secondary` (default) and `danger`
+  variants.
+- Use `Dialog` for modals. Its contract is `open`, `title`, `content`,
+  `primaryAction` (`{ text, callback }`), optional `isDestructive`, optional
+  `secondaryAction` (Cancel by default) and `onClose`. Async action callbacks
+  are awaited, and dialog actions are disabled while one runs.
+- Use `Popover` for anchored panels and menus. It is controlled with `open`
+  and `onOpenChange`, takes a trigger render prop and handles outside clicks,
+  focus loss and Escape.
+- Icons live in `src/icons` as components accepting `SVGProps<SVGSVGElement>`
+  and are exported from `src/icons/index.ts`. Add new icons there instead of
+  inlining `<svg>` in pages.
 
 ### Rust backend
 
@@ -142,6 +167,10 @@ there are local data, not source changes.
   `source_url`).
 - Tauri command wrappers in `src/services/apps.ts` should remain `async`/`await`.
 - Prefer `async`/`await` over `.then()`/`.catch()` chains in host UI code.
+- After creating or deleting an app, reload the app list from the backend
+  rather than inserting or removing entries in local state.
+- Prefer the shared `Dialog`, `Popover`, `Button` and icon components over
+  ad-hoc UI markup.
 - Prefer adding a page under `src/pages/` and a route in `router.ts` over
   putting logic in `App.tsx`.
 - `README.md` is user-maintained. Do not modify it unless explicitly asked.

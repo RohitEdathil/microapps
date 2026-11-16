@@ -1,20 +1,63 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
+import Button from "../../components/Button";
+import { PlusIcon } from "../../icons";
 import { appRoute } from "../../router";
 import { listApps, type App } from "../../services/apps";
+import AppCardMenu from "./components/AppCardMenu";
+import CreateAppDialog from "./components/CreateAppDialog";
+import DeleteAppDialog from "./components/DeleteAppDialog";
 import "./ListPage.css";
 
 function ListPage() {
   const [apps, setApps] = useState<App[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<App | null>(null);
 
   useEffect(() => {
-    listApps()
-      .then(setApps)
-      .catch((error) => setError(String(error)))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const loadedApps = await listApps();
+
+        if (!cancelled) {
+          setApps(loadedApps);
+          setError(null);
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          setError(String(cause));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadToken]);
+
+  const reloadApps = useCallback(() => {
+    setReloadToken((token) => token + 1);
   }, []);
+
+  const handleCreated = useCallback(() => {
+    reloadApps();
+  }, [reloadApps]);
+
+  const handleDeleted = useCallback(() => {
+    setPendingDelete(null);
+    reloadApps();
+  }, [reloadApps]);
 
   if (loading) {
     return (
@@ -42,30 +85,50 @@ function ListPage() {
     <main className="page">
       <header className="page-header">
         <h1>Your microapps</h1>
+        <Button variant="primary" onClick={() => setCreateOpen(true)}>
+          <PlusIcon />
+          New app
+        </Button>
       </header>
 
       {apps.length === 0 ? (
         <section className="empty-state">
           <h2>No apps found</h2>
-          <p>Add an app to your data directory to see it here.</p>
+          <p>Create your first app to get started.</p>
         </section>
       ) : (
         <ul className="app-grid">
           {apps.map((app) => (
             <li key={app.id}>
-              <a className="app-card" href={`#${appRoute(app.id)}`}>
-                <div className="app-card-header">
+              <div className="app-card">
+                <a className="app-card-link" href={`#${appRoute(app.id)}`}>
                   <h2>{app.name}</h2>
-                </div>
+                  <p className="app-description">
+                    {app.description || "No description provided."}
+                  </p>
+                </a>
 
-                <p className="app-description">
-                  {app.description || "No description provided."}
-                </p>
-              </a>
+                <AppCardMenu
+                  appName={app.name}
+                  onDelete={() => setPendingDelete(app)}
+                />
+              </div>
             </li>
           ))}
         </ul>
       )}
+
+      <CreateAppDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={handleCreated}
+      />
+
+      <DeleteAppDialog
+        app={pendingDelete}
+        onClose={() => setPendingDelete(null)}
+        onDeleted={handleDeleted}
+      />
     </main>
   );
 }
