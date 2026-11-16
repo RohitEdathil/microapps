@@ -19,6 +19,23 @@ export async function listApps(): Promise<App[]> {
 }
 
 /**
+ * Creates a new app from the base app template.
+ *
+ * The app id is derived from the name by the backend and made unique.
+ */
+export async function createApp(
+  name: string,
+  description: string,
+): Promise<App> {
+  return await invoke<App>("create_app", { name, description });
+}
+
+/** Permanently deletes an app and all of its files. */
+export async function deleteApp(appId: string): Promise<void> {
+  await invoke<void>("delete_app", { appId });
+}
+
+/**
  * Loads a single app and resolves the URL of its source.
  *
  * The URL points at the `microapp://` protocol handled by the Rust backend.

@@ -6,7 +6,7 @@ pub mod store;
 
 use std::error::Error;
 
-use tauri::{Manager, Runtime};
+use tauri::{Manager, Runtime, path::BaseDirectory};
 
 use apps::AppService;
 use config::Config;
@@ -25,7 +25,10 @@ pub fn run() {
 fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(app.handle())?;
     store::initialize_store(&config.data_dir)?;
-    app.manage(AppService::new(&config));
+    let base_app_dir = app
+        .path()
+        .resolve("resources/base_app", BaseDirectory::Resource)?;
+    app.manage(AppService::new(&config, base_app_dir));
     app.manage(config);
     Ok(())
 }

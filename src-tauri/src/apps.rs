@@ -15,6 +15,10 @@ const METADATA_FILE: &str = "metadata.json";
 /// Directory inside an app that holds the generated source code.
 const SOURCE_DIRECTORY: &str = "src";
 
+/// Longest app id generated from a name. Keeps ids well below filesystem
+/// name limits even after a uniqueness suffix is added.
+const MAX_APP_ID_LENGTH: usize = 64;
+
 /// An installed micro app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
@@ -32,16 +36,26 @@ struct AppMetadata {
     description: String,
 }
 
-/// Service for reading apps from the data store.
+/// Shape written to a new app's `metadata.json` file.
+#[derive(Debug, Serialize)]
+struct NewAppMetadata<'a> {
+    name: &'a str,
+    desc: &'a str,
+}
+
+/// Service for reading and creating apps in the data store.
 pub struct AppService {
     apps_dir: PathBuf,
+    base_app_dir: PathBuf,
 }
 
 impl AppService {
-    /// Creates a service that reads apps from `<data_dir>/apps`.
-    pub fn new(config: &Config) -> Self {
+    /// Creates an app service backed by the configured data store and base app
+    /// template.
+    pub fn new(config: &Config, base_app_dir: impl Into<PathBuf>) -> Self {
         Self {
             apps_dir: config.data_dir.join(APPS_DIRECTORY),
+            base_app_dir: base_app_dir.into(),
         }
     }
 
@@ -115,6 +129,110 @@ impl AppService {
         Ok(apps)
     }
 
+    /// Creates a new app by copying the base app and writing its metadata.
+    ///
+    /// The app id is derived from `name` and made unique by adding a numeric
+    /// suffix. If copying fails, the partially created app directory is
+    /// removed so it never shows up in the app list.
+    pub async fn create(&self, name: &str, description: &str) -> io::Result<App> {
+        let name = name.trim();
+        let description = description.trim();
+
+        if name.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "app name cannot be empty",
+            ));
+        }
+
+        if !is_dir(&self.base_app_dir).await {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "base app directory `{}` does not exist",
+                    self.base_app_dir.display()
+                ),
+            ));
+        }
+
+        let app_id = app_id_from_name(name);
+        if !is_valid_app_id(&app_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("derived an invalid app id `{app_id}`"),
+            ));
+        }
+
+        let (id, app_dir) = self.reserve_app_dir(&app_id).await?;
+
+        if let Err(error) = self.populate_app(&app_dir, name, description).await {
+            if let Err(cleanup_error) = fs::remove_dir_all(&app_dir).await {
+                warn!(
+                    "failed to clean up incomplete app `{}`: {cleanup_error}",
+                    app_dir.display()
+                );
+            }
+
+            return Err(error);
+        }
+
+        Ok(App {
+            id,
+            name: name.to_owned(),
+            description: description.to_owned(),
+        })
+    }
+
+    /// Reserves a new app directory, adding a numeric suffix until the id is
+    /// unique.
+    async fn reserve_app_dir(&self, base_id: &str) -> io::Result<(String, PathBuf)> {
+        let mut suffix = 1;
+
+        loop {
+            let id = if suffix == 1 {
+                base_id.to_owned()
+            } else {
+                format!("{base_id}-{suffix}")
+            };
+            let app_dir = self.apps_dir.join(&id);
+
+            match fs::create_dir(&app_dir).await {
+                Ok(()) => return Ok((id, app_dir)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => suffix += 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Copies the base app into an already reserved directory and writes the
+    /// supplied metadata.
+    async fn populate_app(&self, app_dir: &Path, name: &str, description: &str) -> io::Result<()> {
+        copy_dir_all(&self.base_app_dir, app_dir).await?;
+
+        let metadata = NewAppMetadata {
+            name,
+            desc: description,
+        };
+        let contents = serde_json::to_string_pretty(&metadata)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+        fs::write(app_dir.join(METADATA_FILE), contents).await
+    }
+
+    /// Deletes an app and every file in its directory.
+    pub async fn delete(&self, id: &str) -> io::Result<()> {
+        let app_dir = self.app_dir(id)?;
+
+        if !is_dir(&app_dir).await {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("app `{id}` not found"),
+            ));
+        }
+
+        fs::remove_dir_all(app_dir).await
+    }
+
     /// Reads a single app by its directory name.
     pub async fn get(&self, id: &str) -> io::Result<App> {
         let app_dir = self.app_dir(id)?;
@@ -172,8 +290,6 @@ impl AppService {
 
 /// App ids are directory names and URL path segments, so they are restricted
 /// to ASCII letters, digits, and `-`, `.`, `_`, `~`.
-// TODO: move this validation into the app creation flow so reads can trust
-// the id instead of re-checking it on every access.
 fn is_valid_app_id(id: &str) -> bool {
     !id.is_empty()
         && id != "."
@@ -181,6 +297,74 @@ fn is_valid_app_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'))
+}
+
+/// Derives a URL- and filesystem-safe app id from a display name.
+///
+/// Non-alphanumeric characters become single dashes, the id is lowercased, and
+/// names with no usable characters fall back to `app`.
+fn app_id_from_name(name: &str) -> String {
+    let mut id = String::new();
+    let mut pending_dash = false;
+
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            if pending_dash && !id.is_empty() {
+                id.push('-');
+            }
+            pending_dash = false;
+            id.push(character.to_ascii_lowercase());
+        } else {
+            pending_dash = true;
+        }
+    }
+
+    if id.len() > MAX_APP_ID_LENGTH {
+        id.truncate(MAX_APP_ID_LENGTH);
+        while id.ends_with('-') {
+            id.pop();
+        }
+    }
+
+    if id.is_empty() { "app".to_owned() } else { id }
+}
+
+/// Recursively copies the contents of `source` into `target`.
+///
+/// The whole tree is copied on one blocking thread rather than one
+/// `spawn_blocking` hop per entry, as `tokio::fs` would do.
+async fn copy_dir_all(source: &Path, target: &Path) -> io::Result<()> {
+    let source = source.to_path_buf();
+    let target = target.to_path_buf();
+
+    tokio::task::spawn_blocking(move || copy_dir_all_blocking(&source, &target))
+        .await
+        .map_err(io::Error::other)?
+}
+
+/// Blocking body of [`copy_dir_all`].
+fn copy_dir_all_blocking(source: &Path, target: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(target)?;
+
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let entry_path = entry.path();
+        let entry_target = target.join(entry.file_name());
+
+        if file_type.is_dir() {
+            copy_dir_all_blocking(&entry_path, &entry_target)?;
+        } else if file_type.is_file() {
+            std::fs::copy(&entry_path, &entry_target)?;
+        } else {
+            warn!(
+                "skipping `{}`: unsupported file type in base app",
+                entry_path.display()
+            );
+        }
+    }
+
+    Ok(())
 }
 
 async fn is_dir(path: &Path) -> bool {
@@ -233,4 +417,167 @@ async fn read_app(app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
         name: metadata.name,
         description: metadata.description,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs as std_fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use super::*;
+
+    fn temp_data_dir() -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock before unix epoch")
+            .as_nanos();
+
+        std::env::temp_dir().join(format!(
+            "microapps-apps-test-{}-{stamp}",
+            std::process::id()
+        ))
+    }
+
+    fn write_base_app(base_app_dir: &Path) {
+        std_fs::create_dir_all(base_app_dir.join(SOURCE_DIRECTORY)).expect("create base src");
+        std_fs::write(base_app_dir.join(METADATA_FILE), r#"{"name":"New App"}"#)
+            .expect("write base metadata");
+        std_fs::write(
+            base_app_dir.join(SOURCE_DIRECTORY).join("index.html"),
+            "<h1>New App</h1>",
+        )
+        .expect("write base index");
+        std_fs::write(
+            base_app_dir.join(SOURCE_DIRECTORY).join("bridge.js"),
+            "// bridge",
+        )
+        .expect("write base bridge");
+    }
+
+    #[test]
+    fn creates_app_from_base_template() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let app = tauri::async_runtime::block_on(service.create("My First App", " Does things "))
+            .expect("create app");
+
+        assert_eq!(app.id, "my-first-app");
+        assert_eq!(app.name, "My First App");
+        assert_eq!(app.description, "Does things");
+
+        let app_dir = data_dir.join(APPS_DIRECTORY).join("my-first-app");
+        assert!(app_dir.join(SOURCE_DIRECTORY).join("index.html").is_file());
+        assert!(app_dir.join(SOURCE_DIRECTORY).join("bridge.js").is_file());
+
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std_fs::read_to_string(app_dir.join(METADATA_FILE)).expect("read metadata"),
+        )
+        .expect("parse metadata");
+        assert_eq!(metadata["name"].as_str(), Some("My First App"));
+        assert_eq!(metadata["desc"].as_str(), Some("Does things"));
+
+        let duplicate = tauri::async_runtime::block_on(service.create("My First App", ""))
+            .expect("create duplicate app");
+        assert_eq!(duplicate.id, "my-first-app-2");
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn deletes_app_and_its_files() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let app =
+            tauri::async_runtime::block_on(service.create("Delete Me", "")).expect("create app");
+        let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
+        assert!(app_dir.is_dir());
+
+        tauri::async_runtime::block_on(service.delete(&app.id)).expect("delete app");
+
+        assert!(!app_dir.exists());
+        assert!(
+            tauri::async_runtime::block_on(service.list())
+                .expect("list apps")
+                .is_empty()
+        );
+
+        let error = tauri::async_runtime::block_on(service.delete(&app.id))
+            .expect_err("deleting a missing app should fail");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn rejects_empty_names() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let error = tauri::async_runtime::block_on(service.create("   ", "description"))
+            .expect_err("empty name should be rejected");
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn derives_safe_app_ids() {
+        assert_eq!(app_id_from_name("Hello, World!"), "hello-world");
+        assert_eq!(
+            app_id_from_name("  Spaces   everywhere  "),
+            "spaces-everywhere"
+        );
+        assert_eq!(app_id_from_name("Café"), "caf");
+        assert_eq!(app_id_from_name("..."), "app");
+
+        let long = "a".repeat(MAX_APP_ID_LENGTH + 20);
+        assert_eq!(app_id_from_name(&long).len(), MAX_APP_ID_LENGTH);
+
+        for name in [
+            "Hello, World!",
+            "  Spaces   everywhere  ",
+            "Café",
+            "...",
+            long.as_str(),
+        ] {
+            let id = app_id_from_name(name);
+            assert!(
+                is_valid_app_id(&id),
+                "`{name}` produced invalid app id `{id}`"
+            );
+        }
+    }
 }

@@ -222,9 +222,12 @@ mod tests {
         std::fs::write(source_dir.join(INDEX_FILE), b"<h1>hello</h1>").expect("write index");
         std::fs::write(data_dir.join("apps").join("secret.txt"), b"secret").expect("write secret");
 
-        let service = AppService::new(&Config {
-            data_dir: data_dir.clone(),
-        });
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            data_dir.join("base_app"),
+        );
 
         let response = tauri::async_runtime::block_on(serve_request(
             &service,
@@ -277,10 +280,14 @@ mod tests {
 
     #[test]
     fn rejects_missing_app_id() {
+        let data_dir = temp_data_dir();
         let response = tauri::async_runtime::block_on(serve_request(
-            &AppService::new(&Config {
-                data_dir: temp_data_dir(),
-            }),
+            &AppService::new(
+                &Config {
+                    data_dir: data_dir.clone(),
+                },
+                data_dir.join("base_app"),
+            ),
             request("/"),
         ));
 

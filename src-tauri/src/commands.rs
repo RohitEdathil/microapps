@@ -7,13 +7,35 @@ use crate::apps::{App, AppService};
 ///
 /// New commands only need to be added to the `generate_handler!` list below.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![list_apps, load_app]
+    tauri::generate_handler![list_apps, load_app, create_app, delete_app]
 }
 
 /// Tauri command that exposes [`AppService::list`] to the host UI.
 #[tauri::command]
 pub async fn list_apps(service: State<'_, AppService>) -> Result<Vec<App>, String> {
     service.list().await.map_err(|error| error.to_string())
+}
+
+/// Tauri command that creates a new app from the base app template.
+#[tauri::command]
+pub async fn create_app(
+    name: String,
+    description: String,
+    service: State<'_, AppService>,
+) -> Result<App, String> {
+    service
+        .create(&name, &description)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Tauri command that permanently deletes an app and its files.
+#[tauri::command]
+pub async fn delete_app(app_id: String, service: State<'_, AppService>) -> Result<(), String> {
+    service
+        .delete(&app_id)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// An app together with the URL its source is served from.
