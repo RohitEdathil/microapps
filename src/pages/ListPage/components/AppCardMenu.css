@@ -49,7 +49,8 @@
 .app-card-menu-popover .app-card-menu-item {
   display: block;
   width: 100%;
-  padding: 0.5rem 0.65rem;
+  margin: 0.15rem 0;
+  padding: 0.35rem 0.65rem;
   border: 0;
   border-radius: 7px;
   background-color: transparent;
@@ -63,11 +64,17 @@
 .app-card-menu-popover .app-card-menu-item:hover,
 .app-card-menu-popover .app-card-menu-item:focus-visible {
   border-color: transparent;
-  background-color: transparent;
+  background-color: rgba(15, 15, 15, 0.07);
+  color: inherit;
+}
+
+.app-card-menu-popover .app-card-menu-item-danger:hover,
+.app-card-menu-popover .app-card-menu-item-danger:focus-visible {
+  background-color: rgba(178, 59, 59, 0.1);
   color: #b23b3b;
 }
 
-.app-card-menu-popover .app-card-menu-item:focus-visible {
+.app-card-menu-popover .app-card-menu-item-danger:focus-visible {
   outline: 2px solid rgba(178, 59, 59, 0.5);
   outline-offset: -2px;
 }
@@ -88,11 +95,17 @@
 
   .app-card-menu-popover .app-card-menu-item:hover,
   .app-card-menu-popover .app-card-menu-item:focus-visible {
-    background-color: transparent;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: inherit;
+  }
+
+  .app-card-menu-popover .app-card-menu-item-danger:hover,
+  .app-card-menu-popover .app-card-menu-item-danger:focus-visible {
+    background-color: rgba(220, 90, 90, 0.16);
     color: #ff9a9a;
   }
 
-  .app-card-menu-popover .app-card-menu-item:focus-visible {
+  .app-card-menu-popover .app-card-menu-item-danger:focus-visible {
     outline-color: rgba(220, 90, 90, 0.6);
   }
 }

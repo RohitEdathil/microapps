@@ -29,7 +29,7 @@ pub struct App {
 }
 
 /// Shape of an app's `metadata.json` file.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct AppMetadata {
     name: String,
     #[serde(default, rename = "desc", alias = "description")]
@@ -206,6 +206,44 @@ impl AppService {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 
         fs::write(app_dir.join(METADATA_FILE), contents).await
+    }
+
+    /// Updates an app's name and description in its metadata file.
+    pub async fn update(&self, id: &str, name: &str, description: &str) -> io::Result<App> {
+        let name = name.trim();
+        let description = description.trim();
+
+        if name.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "app name cannot be empty",
+            ));
+        }
+
+        let app_dir = self.app_dir(id)?;
+        let metadata_path = app_dir.join(METADATA_FILE);
+
+        if !is_file(&metadata_path).await {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("app `{id}` not found"),
+            ));
+        }
+
+        let metadata = AppMetadata {
+            name: name.to_owned(),
+            description: description.to_owned(),
+        };
+        let contents = serde_json::to_string_pretty(&metadata)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+        fs::write(&metadata_path, contents).await?;
+
+        Ok(App {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            description: description.to_owned(),
+        })
     }
 
     /// Deletes an app and every file in its directory.
@@ -487,6 +525,57 @@ mod tests {
             .expect("create duplicate app");
         assert_ne!(duplicate.id, app.id);
         assert_prefixed_uuid(&duplicate.id);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn updates_app_metadata() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let app = tauri::async_runtime::block_on(service.create("Old Name", "Old description"))
+            .expect("create app");
+
+        let updated = tauri::async_runtime::block_on(service.update(
+            &app.id,
+            " New Name ",
+            " New description ",
+        ))
+        .expect("update app");
+
+        assert_eq!(updated.id, app.id);
+        assert_eq!(updated.name, "New Name");
+        assert_eq!(updated.description, "New description");
+
+        let loaded = tauri::async_runtime::block_on(service.get(&app.id)).expect("get app");
+        assert_eq!(loaded, updated);
+
+        let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std_fs::read_to_string(app_dir.join(METADATA_FILE)).expect("read metadata"),
+        )
+        .expect("parse metadata");
+        assert_eq!(metadata["name"].as_str(), Some("New Name"));
+        assert_eq!(metadata["desc"].as_str(), Some("New description"));
+
+        let error = tauri::async_runtime::block_on(service.update(&app.id, "   ", "description"))
+            .expect_err("empty name should be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+
+        let missing = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
+        let error = tauri::async_runtime::block_on(service.update(&missing, "Name", "Description"))
+            .expect_err("updating a missing app should fail");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }

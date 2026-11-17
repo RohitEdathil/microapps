@@ -15,6 +15,7 @@ function ListPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingApp, setEditingApp] = useState<App | null>(null);
   const [pendingDelete, setPendingDelete] = useState<App | null>(null);
 
   useEffect(() => {
@@ -50,7 +51,7 @@ function ListPage() {
     setReloadToken((token) => token + 1);
   }, []);
 
-  const handleCreated = useCallback(() => {
+  const handleSaved = useCallback(() => {
     reloadApps();
   }, [reloadApps]);
 
@@ -110,6 +111,7 @@ function ListPage() {
 
                 <AppCardMenu
                   appName={app.name}
+                  onRename={() => setEditingApp(app)}
                   onDelete={() => setPendingDelete(app)}
                 />
               </div>
@@ -119,9 +121,13 @@ function ListPage() {
       )}
 
       <CreateAppDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={handleCreated}
+        open={createOpen || editingApp !== null}
+        app={editingApp}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingApp(null);
+        }}
+        onSaved={handleSaved}
       />
 
       <DeleteAppDialog

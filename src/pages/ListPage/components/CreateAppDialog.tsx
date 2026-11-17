@@ -1,23 +1,36 @@
 import { useEffect, useState } from "react";
 
 import Dialog, { type DialogAction } from "../../../components/Dialog";
-import { createApp } from "../../../services/apps";
+import {
+  createApp,
+  updateApp,
+  type App,
+} from "../../../services/apps";
 
 interface CreateAppDialogProps {
   open: boolean;
+  /** App to edit. When null, the dialog creates a new app. */
+  app: App | null;
   onClose: () => void;
-  onCreated: () => void;
+  onSaved: () => void;
 }
 
-function CreateAppDialog({ open, onClose, onCreated }: CreateAppDialogProps) {
+function CreateAppDialog({ open, app, onClose, onSaved }: CreateAppDialogProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Clear the form once the dialog closes so the next open starts fresh.
+  const isEditing = app !== null;
+
+  // Populate the form from the app being edited, and clear it once the dialog
+  // closes so the next open starts fresh.
   useEffect(() => {
     if (open) {
+      setName(app?.name ?? "");
+      setDescription(app?.description ?? "");
+      setSubmitting(false);
+      setError(null);
       return;
     }
 
@@ -25,9 +38,9 @@ function CreateAppDialog({ open, onClose, onCreated }: CreateAppDialogProps) {
     setDescription("");
     setSubmitting(false);
     setError(null);
-  }, [open]);
+  }, [open, app]);
 
-  async function handleCreate() {
+  async function handleSubmit() {
     if (submitting) {
       return;
     }
@@ -36,8 +49,13 @@ function CreateAppDialog({ open, onClose, onCreated }: CreateAppDialogProps) {
     setError(null);
 
     try {
-      await createApp(name, description);
-      onCreated();
+      if (app) {
+        await updateApp(app.id, name, description);
+      } else {
+        await createApp(name, description);
+      }
+
+      onSaved();
       onClose();
     } catch (cause) {
       setError(String(cause));
@@ -47,14 +65,20 @@ function CreateAppDialog({ open, onClose, onCreated }: CreateAppDialogProps) {
   }
 
   const primaryAction: DialogAction = {
-    text: submitting ? "Creating…" : "Create app",
-    callback: handleCreate,
+    text: submitting
+      ? isEditing
+        ? "Saving…"
+        : "Creating…"
+      : isEditing
+        ? "Save changes"
+        : "Create app",
+    callback: handleSubmit,
   };
 
   return (
     <Dialog
       open={open}
-      title="New app"
+      title={isEditing ? "Edit app" : "New app"}
       primaryAction={primaryAction}
       onClose={onClose}
       content={

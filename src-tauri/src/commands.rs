@@ -7,7 +7,7 @@ use crate::apps::{App, AppService};
 ///
 /// New commands only need to be added to the `generate_handler!` list below.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![list_apps, load_app, create_app, delete_app]
+    tauri::generate_handler![list_apps, load_app, create_app, update_app, delete_app]
 }
 
 /// Tauri command that exposes [`AppService::list`] to the host UI.
@@ -25,6 +25,20 @@ pub async fn create_app(
 ) -> Result<App, String> {
     service
         .create(&name, &description)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Tauri command that updates an app's name and description.
+#[tauri::command]
+pub async fn update_app(
+    app_id: String,
+    name: String,
+    description: String,
+    service: State<'_, AppService>,
+) -> Result<App, String> {
+    service
+        .update(&app_id, &name, &description)
         .await
         .map_err(|error| error.to_string())
 }

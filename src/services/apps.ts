@@ -30,6 +30,15 @@ export async function createApp(
   return await invoke<App>("create_app", { name, description });
 }
 
+/** Updates an app's name and description. */
+export async function updateApp(
+  appId: string,
+  name: string,
+  description: string,
+): Promise<App> {
+  return await invoke<App>("update_app", { appId, name, description });
+}
+
 /** Permanently deletes an app and all of its files. */
 export async function deleteApp(appId: string): Promise<void> {
   await invoke<void>("delete_app", { appId });
