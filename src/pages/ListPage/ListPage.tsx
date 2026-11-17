@@ -4,6 +4,7 @@ import Button from "../../components/Button";
 import { PlusIcon } from "../../icons";
 import { appRoute } from "../../router";
 import { listApps, type App } from "../../services/apps";
+import { formatLastViewed } from "../../utils/date_utils";
 import AppCardMenu from "./components/AppCardMenu";
 import CreateAppDialog from "./components/CreateAppDialog";
 import DeleteAppDialog from "./components/DeleteAppDialog";
@@ -106,6 +107,22 @@ function ListPage() {
                   <h2>{app.name}</h2>
                   <p className="app-description">
                     {app.description || "No description provided."}
+                  </p>
+                  <p className="app-last-viewed">
+                    <time
+                      dateTime={
+                        app.last_viewed_at === null
+                          ? undefined
+                          : new Date(app.last_viewed_at).toISOString()
+                      }
+                      title={
+                        app.last_viewed_at === null
+                          ? undefined
+                          : new Date(app.last_viewed_at).toLocaleString()
+                      }
+                    >
+                      {formatLastViewed(app.last_viewed_at)}
+                    </time>
                   </p>
                 </a>
 

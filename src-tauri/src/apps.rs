@@ -1,6 +1,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use log::warn;
@@ -26,6 +27,14 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub last_viewed_at: Option<u64>,
+}
+
+/// An app together with the URL its source is served from.
+#[derive(Debug, Serialize)]
+pub struct LoadedApp {
+    pub app: App,
+    pub source_url: String,
 }
 
 /// Shape of an app's `metadata.json` file.
@@ -34,6 +43,8 @@ struct AppMetadata {
     name: String,
     #[serde(default, rename = "desc", alias = "description")]
     description: String,
+    #[serde(default)]
+    last_viewed_at: Option<u64>,
 }
 
 /// Shape written to a new app's `metadata.json` file.
@@ -172,6 +183,7 @@ impl AppService {
             id,
             name: name.to_owned(),
             description: description.to_owned(),
+            last_viewed_at: None,
         })
     }
 
@@ -230,19 +242,16 @@ impl AppService {
             ));
         }
 
-        let metadata = AppMetadata {
-            name: name.to_owned(),
-            description: description.to_owned(),
-        };
-        let contents = serde_json::to_string_pretty(&metadata)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-
-        fs::write(&metadata_path, contents).await?;
+        let mut metadata = read_metadata(id, &metadata_path).await?;
+        metadata.name = name.to_owned();
+        metadata.description = description.to_owned();
+        write_metadata(&metadata_path, &metadata).await?;
 
         Ok(App {
             id: id.to_owned(),
             name: name.to_owned(),
             description: description.to_owned(),
+            last_viewed_at: metadata.last_viewed_at,
         })
     }
 
@@ -260,8 +269,8 @@ impl AppService {
         fs::remove_dir_all(app_dir).await
     }
 
-    /// Reads a single app by its directory name.
-    pub async fn get(&self, id: &str) -> io::Result<App> {
+    /// Loads an app, verifies its source and records the view.
+    pub async fn load(&self, id: &str) -> io::Result<LoadedApp> {
         let app_dir = self.app_dir(id)?;
         let metadata_path = app_dir.join(METADATA_FILE);
 
@@ -276,7 +285,28 @@ impl AppService {
             ));
         }
 
-        read_app(&app_dir, &metadata_path).await
+        // Fail before recording a view when there is nothing to open.
+        let source_url = self.get_app_url(id).await?;
+
+        let mut metadata = read_metadata(id, &metadata_path).await?;
+
+        if let Ok(timestamp) = now_millis() {
+            metadata.last_viewed_at = Some(timestamp);
+        }
+
+        if let Err(error) = write_metadata(&metadata_path, &metadata).await {
+            warn!("failed to record view for app `{id}`: {error}");
+        }
+
+        Ok(LoadedApp {
+            app: App {
+                id: id.to_owned(),
+                name: metadata.name,
+                description: metadata.description,
+                last_viewed_at: metadata.last_viewed_at,
+            },
+            source_url,
+        })
     }
 
     /// Absolute directory that contains an app's source files.
@@ -377,6 +407,45 @@ async fn is_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Current wall-clock time as Unix milliseconds.
+fn now_millis() -> io::Result<u64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+
+    u64::try_from(elapsed.as_millis()).map_err(|_| io::Error::other("system clock is out of range"))
+}
+
+/// Reads and parses an app's `metadata.json`.
+async fn read_metadata(id: &str, metadata_path: &Path) -> io::Result<AppMetadata> {
+    let contents = fs::read_to_string(metadata_path).await.map_err(|error| {
+        warn!(
+            "failed to read metadata for app `{id}` from `{}`: {error}",
+            metadata_path.display()
+        );
+        error
+    })?;
+
+    serde_json::from_str(&contents).map_err(|error| {
+        warn!(
+            "invalid metadata for app `{id}` in `{}`: {error}",
+            metadata_path.display()
+        );
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid metadata for app `{id}`: {error}"),
+        )
+    })
+}
+
+/// Serializes app metadata to `metadata_path`, preserving every field.
+async fn write_metadata(metadata_path: &Path, metadata: &AppMetadata) -> io::Result<()> {
+    let contents = serde_json::to_string_pretty(metadata)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+    fs::write(metadata_path, contents).await
+}
+
 async fn read_app(app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
     let Some(id) = app_dir.file_name().and_then(|name| name.to_str()) else {
         warn!(
@@ -389,29 +458,13 @@ async fn read_app(app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
         ));
     };
 
-    let contents = fs::read_to_string(metadata_path).await.map_err(|error| {
-        warn!(
-            "failed to read metadata for app `{id}` from `{}`: {error}",
-            metadata_path.display()
-        );
-        error
-    })?;
-
-    let metadata: AppMetadata = serde_json::from_str(&contents).map_err(|error| {
-        warn!(
-            "invalid metadata for app `{id}` in `{}`: {error}",
-            metadata_path.display()
-        );
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid metadata for app `{id}`: {error}"),
-        )
-    })?;
+    let metadata = read_metadata(id, metadata_path).await?;
 
     Ok(App {
         id: id.to_owned(),
         name: metadata.name,
         description: metadata.description,
+        last_viewed_at: metadata.last_viewed_at,
     })
 }
 
@@ -509,6 +562,7 @@ mod tests {
         assert_prefixed_uuid(&app.id);
         assert_eq!(app.name, "My First App");
         assert_eq!(app.description, "Does things");
+        assert_eq!(app.last_viewed_at, None);
 
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         assert!(app_dir.join(SOURCE_DIRECTORY).join("index.html").is_file());
@@ -557,8 +611,12 @@ mod tests {
         assert_eq!(updated.name, "New Name");
         assert_eq!(updated.description, "New description");
 
-        let loaded = tauri::async_runtime::block_on(service.get(&app.id)).expect("get app");
-        assert_eq!(loaded, updated);
+        let loaded = tauri::async_runtime::block_on(service.load(&app.id)).expect("load app");
+        assert_eq!(loaded.app.id, updated.id);
+        assert_eq!(loaded.app.name, updated.name);
+        assert_eq!(loaded.app.description, updated.description);
+        assert!(loaded.app.last_viewed_at.is_some());
+        assert_eq!(loaded.source_url, source::build_source_url(&app.id));
 
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         let metadata: serde_json::Value = serde_json::from_str(
@@ -575,6 +633,61 @@ mod tests {
         let missing = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
         let error = tauri::async_runtime::block_on(service.update(&missing, "Name", "Description"))
             .expect_err("updating a missing app should fail");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn records_and_preserves_last_viewed_at() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let app = tauri::async_runtime::block_on(service.create("Viewed App", "Description"))
+            .expect("create app");
+        assert_eq!(app.last_viewed_at, None);
+
+        let loaded = tauri::async_runtime::block_on(service.load(&app.id)).expect("load app");
+        let timestamp = loaded.app.last_viewed_at.expect("view timestamp is set");
+        assert!(timestamp > 0, "view timestamp should be recorded");
+        assert_eq!(loaded.app.id, app.id);
+        assert_eq!(loaded.app.name, "Viewed App");
+        assert_eq!(loaded.app.description, "Description");
+        assert_eq!(loaded.source_url, source::build_source_url(&loaded.app.id));
+
+        let listed = tauri::async_runtime::block_on(service.list()).expect("list apps");
+        assert_eq!(listed, vec![loaded.app.clone()]);
+
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std_fs::read_to_string(
+                data_dir
+                    .join(APPS_DIRECTORY)
+                    .join(&app.id)
+                    .join(METADATA_FILE),
+            )
+            .expect("read metadata"),
+        )
+        .expect("parse metadata");
+        assert_eq!(metadata["last_viewed_at"].as_u64(), Some(timestamp));
+        assert_eq!(metadata["desc"].as_str(), Some("Description"));
+
+        let renamed =
+            tauri::async_runtime::block_on(service.update(&app.id, "Renamed", "New description"))
+                .expect("update app");
+        assert_eq!(renamed.last_viewed_at, Some(timestamp));
+
+        let missing = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
+        let error = tauri::async_runtime::block_on(service.load(&missing))
+            .expect_err("loading a missing app should fail");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");

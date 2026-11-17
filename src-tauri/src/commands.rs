@@ -1,7 +1,6 @@
-use serde::Serialize;
 use tauri::{Runtime, State, ipc::Invoke};
 
-use crate::apps::{App, AppService};
+use crate::apps::{App, AppService, LoadedApp};
 
 /// Builds the invoke handler for every Tauri command.
 ///
@@ -52,24 +51,11 @@ pub async fn delete_app(app_id: String, service: State<'_, AppService>) -> Resul
         .map_err(|error| error.to_string())
 }
 
-/// An app together with the URL its source is served from.
-#[derive(Debug, Serialize)]
-pub struct LoadedApp {
-    pub app: App,
-    pub source_url: String,
-}
-
-/// Tauri command that loads one app and resolves its source URL.
+/// Tauri command that loads one app and records the view.
 #[tauri::command]
 pub async fn load_app(app_id: String, service: State<'_, AppService>) -> Result<LoadedApp, String> {
-    let app = service
-        .get(&app_id)
+    service
+        .load(&app_id)
         .await
-        .map_err(|error| error.to_string())?;
-    let source_url = service
-        .get_app_url(&app_id)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    Ok(LoadedApp { app, source_url })
+        .map_err(|error| error.to_string())
 }

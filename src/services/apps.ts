@@ -5,6 +5,7 @@ export interface App {
   id: string;
   name: string;
   description: string;
+  last_viewed_at: number | null;
 }
 
 /** An app plus the URL its source is served from. */

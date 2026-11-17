@@ -96,6 +96,8 @@ Policy with every response.
 
 - `name` is required and shown in the host UI.
 - `desc` is optional (`description` is accepted as an alias).
+- `last_viewed_at` is written by the runtime when the app is opened; app code
+  does not need to read or change it.
 - The app id is the directory name, formatted as `microapp:<uuid>`.
 
 ## Checklist
