@@ -96,8 +96,7 @@ Policy with every response.
 
 - `name` is required and shown in the host UI.
 - `desc` is optional (`description` is accepted as an alias).
-- The app id is the directory name and accepts only ASCII letters, digits,
-  `-`, `.`, `_` and `~`.
+- The app id is the directory name, formatted as `microapp:<uuid>`.
 
 ## Checklist
 

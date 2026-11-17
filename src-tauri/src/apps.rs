@@ -6,6 +6,7 @@ use std::{
 use log::warn;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
+use uuid::Uuid;
 
 use crate::{config::Config, source, store::APPS_DIRECTORY};
 
@@ -15,14 +16,13 @@ const METADATA_FILE: &str = "metadata.json";
 /// Directory inside an app that holds the generated source code.
 const SOURCE_DIRECTORY: &str = "src";
 
-/// Longest app id generated from a name. Keeps ids well below filesystem
-/// name limits even after a uniqueness suffix is added.
-const MAX_APP_ID_LENGTH: usize = 64;
+/// Prefix on every generated app id, for example `microapp:<uuid>`.
+const APP_ID_PREFIX: &str = "microapp:";
 
 /// An installed micro app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
-    /// Directory name of the app.
+    /// Directory name of the app, for example `microapp:<uuid>`.
     pub id: String,
     pub name: String,
     pub description: String,
@@ -131,9 +131,9 @@ impl AppService {
 
     /// Creates a new app by copying the base app and writing its metadata.
     ///
-    /// The app id is derived from `name` and made unique by adding a numeric
-    /// suffix. If copying fails, the partially created app directory is
-    /// removed so it never shows up in the app list.
+    /// The app id is a randomly generated UUID prefixed with `microapp:`.
+    /// If copying fails, the partially created app directory is removed so it
+    /// never shows up in the app list.
     pub async fn create(&self, name: &str, description: &str) -> io::Result<App> {
         let name = name.trim();
         let description = description.trim();
@@ -155,15 +155,7 @@ impl AppService {
             ));
         }
 
-        let app_id = app_id_from_name(name);
-        if !is_valid_app_id(&app_id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("derived an invalid app id `{app_id}`"),
-            ));
-        }
-
-        let (id, app_dir) = self.reserve_app_dir(&app_id).await?;
+        let (id, app_dir) = self.reserve_app_dir().await?;
 
         if let Err(error) = self.populate_app(&app_dir, name, description).await {
             if let Err(cleanup_error) = fs::remove_dir_all(&app_dir).await {
@@ -183,22 +175,19 @@ impl AppService {
         })
     }
 
-    /// Reserves a new app directory, adding a numeric suffix until the id is
-    /// unique.
-    async fn reserve_app_dir(&self, base_id: &str) -> io::Result<(String, PathBuf)> {
-        let mut suffix = 1;
-
+    /// Reserves a new app directory named after a prefixed, randomly generated
+    /// UUID.
+    ///
+    /// The loop retries on the astronomically unlikely event of a collision
+    /// with an existing app directory.
+    async fn reserve_app_dir(&self) -> io::Result<(String, PathBuf)> {
         loop {
-            let id = if suffix == 1 {
-                base_id.to_owned()
-            } else {
-                format!("{base_id}-{suffix}")
-            };
+            let id = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
             let app_dir = self.apps_dir.join(&id);
 
             match fs::create_dir(&app_dir).await {
                 Ok(()) => return Ok((id, app_dir)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => suffix += 1,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
         }
@@ -288,45 +277,14 @@ impl AppService {
     }
 }
 
-/// App ids are directory names and URL path segments, so they are restricted
-/// to ASCII letters, digits, and `-`, `.`, `_`, `~`.
+/// App ids are directory names and URL path segments, formatted as
+/// `microapp:` followed by a canonical lowercase, hyphenated UUID.
 fn is_valid_app_id(id: &str) -> bool {
-    !id.is_empty()
-        && id != "."
-        && id != ".."
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'))
-}
+    let Some(uuid) = id.strip_prefix(APP_ID_PREFIX) else {
+        return false;
+    };
 
-/// Derives a URL- and filesystem-safe app id from a display name.
-///
-/// Non-alphanumeric characters become single dashes, the id is lowercased, and
-/// names with no usable characters fall back to `app`.
-fn app_id_from_name(name: &str) -> String {
-    let mut id = String::new();
-    let mut pending_dash = false;
-
-    for character in name.chars() {
-        if character.is_ascii_alphanumeric() {
-            if pending_dash && !id.is_empty() {
-                id.push('-');
-            }
-            pending_dash = false;
-            id.push(character.to_ascii_lowercase());
-        } else {
-            pending_dash = true;
-        }
-    }
-
-    if id.len() > MAX_APP_ID_LENGTH {
-        id.truncate(MAX_APP_ID_LENGTH);
-        while id.ends_with('-') {
-            id.pop();
-        }
-    }
-
-    if id.is_empty() { "app".to_owned() } else { id }
+    Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid)
 }
 
 /// Recursively copies the contents of `source` into `target`.
@@ -457,6 +415,42 @@ mod tests {
         .expect("write base bridge");
     }
 
+    fn assert_prefixed_uuid(id: &str) {
+        let uuid = id
+            .strip_prefix(APP_ID_PREFIX)
+            .unwrap_or_else(|| panic!("app id `{id}` is missing the `{APP_ID_PREFIX}` prefix"));
+
+        assert!(
+            Uuid::parse_str(uuid).is_ok(),
+            "app id `{id}` does not contain a UUID"
+        );
+        assert!(is_valid_app_id(id), "app id `{id}` is not valid");
+    }
+
+    #[test]
+    fn validates_app_ids() {
+        let generated = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
+        assert!(is_valid_app_id(&generated));
+        assert!(is_valid_app_id(
+            "microapp:00000000-0000-0000-0000-000000000000"
+        ));
+
+        for invalid in [
+            "",
+            "..",
+            "bad/id",
+            "my-first-app",
+            "microapp:",
+            "microapp:not-a-uuid",
+            "microapp:../escape",
+            "microapp:00000000-0000-0000-0000-00000000000A",
+            "microapp:00000000000000000000000000000001",
+            "MicroApp:00000000-0000-0000-0000-000000000000",
+        ] {
+            assert!(!is_valid_app_id(invalid), "`{invalid}` should be invalid");
+        }
+    }
+
     #[test]
     fn creates_app_from_base_template() {
         let data_dir = temp_data_dir();
@@ -474,11 +468,11 @@ mod tests {
         let app = tauri::async_runtime::block_on(service.create("My First App", " Does things "))
             .expect("create app");
 
-        assert_eq!(app.id, "my-first-app");
+        assert_prefixed_uuid(&app.id);
         assert_eq!(app.name, "My First App");
         assert_eq!(app.description, "Does things");
 
-        let app_dir = data_dir.join(APPS_DIRECTORY).join("my-first-app");
+        let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         assert!(app_dir.join(SOURCE_DIRECTORY).join("index.html").is_file());
         assert!(app_dir.join(SOURCE_DIRECTORY).join("bridge.js").is_file());
 
@@ -491,7 +485,8 @@ mod tests {
 
         let duplicate = tauri::async_runtime::block_on(service.create("My First App", ""))
             .expect("create duplicate app");
-        assert_eq!(duplicate.id, "my-first-app-2");
+        assert_ne!(duplicate.id, app.id);
+        assert_prefixed_uuid(&duplicate.id);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
@@ -551,33 +546,5 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
-    }
-
-    #[test]
-    fn derives_safe_app_ids() {
-        assert_eq!(app_id_from_name("Hello, World!"), "hello-world");
-        assert_eq!(
-            app_id_from_name("  Spaces   everywhere  "),
-            "spaces-everywhere"
-        );
-        assert_eq!(app_id_from_name("Café"), "caf");
-        assert_eq!(app_id_from_name("..."), "app");
-
-        let long = "a".repeat(MAX_APP_ID_LENGTH + 20);
-        assert_eq!(app_id_from_name(&long).len(), MAX_APP_ID_LENGTH);
-
-        for name in [
-            "Hello, World!",
-            "  Spaces   everywhere  ",
-            "Café",
-            "...",
-            long.as_str(),
-        ] {
-            let id = app_id_from_name(name);
-            assert!(
-                is_valid_app_id(&id),
-                "`{name}` produced invalid app id `{id}`"
-            );
-        }
     }
 }

@@ -194,6 +194,8 @@ mod tests {
     use super::*;
     use crate::config::Config;
 
+    const APP_ID: &str = "microapp:00000000-0000-0000-0000-000000000001";
+
     fn temp_data_dir() -> PathBuf {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -213,7 +215,7 @@ mod tests {
     #[test]
     fn serves_files_under_the_app_source() {
         let data_dir = temp_data_dir();
-        let app_dir = data_dir.join("apps").join("first-app");
+        let app_dir = data_dir.join("apps").join(APP_ID);
         let source_dir = app_dir.join("src");
 
         std::fs::create_dir_all(&source_dir).expect("create source dir");
@@ -231,7 +233,7 @@ mod tests {
 
         let response = tauri::async_runtime::block_on(serve_request(
             &service,
-            request("/first-app/index.html"),
+            request(&format!("/{APP_ID}/index.html")),
         ));
 
         assert_eq!(response.body().as_slice(), b"<h1>hello</h1>");
@@ -245,12 +247,13 @@ mod tests {
             "text/html"
         );
 
-        let index = tauri::async_runtime::block_on(serve_request(&service, request("/first-app")));
+        let index =
+            tauri::async_runtime::block_on(serve_request(&service, request(&format!("/{APP_ID}"))));
         assert_eq!(index.body().as_slice(), b"<h1>hello</h1>");
 
         let escaped = tauri::async_runtime::block_on(serve_request(
             &service,
-            request("/first-app/../../secret.txt"),
+            request(&format!("/{APP_ID}/../../secret.txt")),
         ));
         assert_eq!(escaped.status(), StatusCode::NOT_FOUND);
 
@@ -260,20 +263,20 @@ mod tests {
     #[test]
     fn splits_app_id_from_path() {
         assert_eq!(
-            split_request_path("/first-app"),
-            Some(("first-app".to_owned(), "/".to_owned()))
+            split_request_path(&format!("/{APP_ID}")),
+            Some((APP_ID.to_owned(), "/".to_owned()))
         );
         assert_eq!(
-            split_request_path("/first-app/index.html"),
-            Some(("first-app".to_owned(), "/index.html".to_owned()))
+            split_request_path(&format!("/{APP_ID}/index.html")),
+            Some((APP_ID.to_owned(), "/index.html".to_owned()))
         );
         assert_eq!(
-            split_request_path("/first-app/assets/app.js"),
-            Some(("first-app".to_owned(), "/assets/app.js".to_owned()))
+            split_request_path(&format!("/{APP_ID}/assets/app.js")),
+            Some((APP_ID.to_owned(), "/assets/app.js".to_owned()))
         );
         assert_eq!(
-            split_request_path("/first-app/a%20b.txt"),
-            Some(("first-app".to_owned(), "/a%20b.txt".to_owned()))
+            split_request_path(&format!("/{APP_ID}/a%20b.txt")),
+            Some((APP_ID.to_owned(), "/a%20b.txt".to_owned()))
         );
         assert!(split_request_path("/").is_none());
     }

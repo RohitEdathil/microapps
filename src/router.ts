@@ -10,7 +10,7 @@ import ListPage from "./pages/ListPage";
  * The URL fragment holds the route:
  *
  *   #/list
- *   #/app?appId=first-app
+ *   #/app?appId=<app-id>
  *
  * The path selects the page from `routes`, and the query string is passed to
  * that page as string props.

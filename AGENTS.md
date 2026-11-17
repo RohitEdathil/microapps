@@ -76,8 +76,8 @@ Data store layout:
 ```
 
 In development `.cargo/config.toml` sets `MICROAPPS_DATA_DIR=.microapps` (repo
-root). `.microapps` is gitignored and contains the sample `first-app`; edits
-there are local data, not source changes.
+root). `.microapps` is gitignored and contains sample apps; edits there are
+local data, not source changes.
 
 ## Architecture
 
@@ -158,10 +158,10 @@ there are local data, not source changes.
 
 ## Conventions
 
-- App ids are directory names and URL path segments. `is_valid_app_id` allows
-  ASCII letters, digits, `-`, `.`, `_`, `~` only, so ids can be placed in URLs
-  without percent-encoding. There is a TODO to move this validation into the
-  app creation flow.
+- App ids are directory names and URL path segments, formatted as
+  `microapp:<uuid>`. `is_valid_app_id` requires a canonical lowercase,
+  hyphenated UUID after the prefix. It guards ids coming from the host UI and
+  the source protocol.
 - Keep TS types in `src/services/apps.ts` in sync with the Rust structs. Serde
   uses the Rust field names, so fields are snake_case (for example,
   `source_url`).

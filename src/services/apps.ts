@@ -21,7 +21,7 @@ export async function listApps(): Promise<App[]> {
 /**
  * Creates a new app from the base app template.
  *
- * The app id is derived from the name by the backend and made unique.
+ * The backend generates the app id as `microapp:<uuid>`.
  */
 export async function createApp(
   name: string,
