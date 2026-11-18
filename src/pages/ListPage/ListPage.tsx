@@ -131,26 +131,39 @@ function ListPage() {
             <li key={app.id}>
               <div className="app-card">
                 <a className="app-card-link" href={`#${appRoute(app.id)}`}>
-                  <h2>{app.name}</h2>
-                  <p className="app-description">
-                    {app.description || "No description provided."}
-                  </p>
-                  <p className="app-last-viewed">
-                    <time
-                      dateTime={
-                        app.last_viewed_at === null
-                          ? undefined
-                          : new Date(app.last_viewed_at).toISOString()
-                      }
-                      title={
-                        app.last_viewed_at === null
-                          ? undefined
-                          : new Date(app.last_viewed_at).toLocaleString()
-                      }
-                    >
-                      {formatLastViewed(app.last_viewed_at)}
-                    </time>
-                  </p>
+                  <div className="app-card-banner" aria-hidden="true">
+                    {app.banner_url !== null && (
+                      <img
+                        src={app.banner_url}
+                        alt=""
+                        loading="lazy"
+                        draggable={false}
+                      />
+                    )}
+                  </div>
+
+                  <div className="app-card-body">
+                    <h2>{app.name}</h2>
+                    <p className="app-description">
+                      {app.description || "No description provided."}
+                    </p>
+                    <p className="app-last-viewed">
+                      <time
+                        dateTime={
+                          app.last_viewed_at === null
+                            ? undefined
+                            : new Date(app.last_viewed_at).toISOString()
+                        }
+                        title={
+                          app.last_viewed_at === null
+                            ? undefined
+                            : new Date(app.last_viewed_at).toLocaleString()
+                        }
+                      >
+                        {formatLastViewed(app.last_viewed_at)}
+                      </time>
+                    </p>
+                  </div>
                 </a>
 
                 <AppCardMenu

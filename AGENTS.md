@@ -72,6 +72,7 @@ Data store layout:
 └── src/
     ├── index.html
     ├── app.js
+    ├── banner.svg
     └── styles.css
 ```
 
@@ -153,7 +154,8 @@ local data, not source changes.
 - `base_app` is the template copied into `<data-dir>/apps/<app-id>` when an app
   is created. Its `src/bridge.js` is read-only for app builders: do
   not edit it, and keep it in sync with the host bridge in
-  `src/services/bridge.ts`.
+  `src/services/bridge.ts`. Its `src/banner.svg` is the default illustration
+  shown on the app card; app builders may replace it.
 - `instructions.md` is the guideline document given to agents that build apps.
 
 ## Conventions

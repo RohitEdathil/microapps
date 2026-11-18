@@ -29,6 +29,8 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub description: String,
+    #[serde(default)]
+    pub banner_url: Option<String>,
     pub last_viewed_at: Option<u64>,
 }
 
@@ -150,7 +152,7 @@ impl AppService {
                 continue;
             }
 
-            let app = read_app(&path, &metadata_path).await?;
+            let app = self.read_app(&path, &metadata_path).await?;
             apps.push(app);
         }
 
@@ -199,10 +201,13 @@ impl AppService {
             return Err(error);
         }
 
+        let banner_url = self.banner_url(&id).await;
+
         Ok(App {
             id,
             name: name.to_owned(),
             description: description.to_owned(),
+            banner_url,
             last_viewed_at: None,
         })
     }
@@ -271,6 +276,7 @@ impl AppService {
             id: id.to_owned(),
             name: name.to_owned(),
             description: description.to_owned(),
+            banner_url: self.banner_url(id).await,
             last_viewed_at: metadata.last_viewed_at,
         })
     }
@@ -323,6 +329,7 @@ impl AppService {
                 id: id.to_owned(),
                 name: metadata.name,
                 description: metadata.description,
+                banner_url: self.banner_url(id).await,
                 last_viewed_at: metadata.last_viewed_at,
             },
             source_url,
@@ -332,6 +339,15 @@ impl AppService {
     /// Absolute directory that contains an app's source files.
     pub fn source_dir(&self, id: &str) -> io::Result<PathBuf> {
         Ok(self.app_dir(id)?.join(SOURCE_DIRECTORY))
+    }
+
+    /// URL of the app's card banner, when it ships a `banner.svg`.
+    async fn banner_url(&self, id: &str) -> Option<String> {
+        let banner_path = self.source_dir(id).ok()?.join(source::BANNER_FILE);
+
+        is_file(&banner_path)
+            .await
+            .then(|| source::build_banner_url(id))
     }
 
     /// Resolves the URL of an app's source, verifying that it exists.
@@ -349,6 +365,30 @@ impl AppService {
         }
 
         Ok(source::build_source_url(id))
+    }
+
+    /// Reads an app's metadata and resolves its card banner.
+    async fn read_app(&self, app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
+        let Some(id) = app_dir.file_name().and_then(|name| name.to_str()) else {
+            warn!(
+                "skipping app directory `{}`: directory name is not valid UTF-8",
+                app_dir.display()
+            );
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("app directory `{}` has an invalid name", app_dir.display()),
+            ));
+        };
+
+        let metadata = read_metadata(id, metadata_path).await?;
+
+        Ok(App {
+            id: id.to_owned(),
+            name: metadata.name,
+            description: metadata.description,
+            banner_url: self.banner_url(id).await,
+            last_viewed_at: metadata.last_viewed_at,
+        })
     }
 
     /// Resolves an app id to its directory, rejecting ids that could escape
@@ -551,28 +591,6 @@ async fn write_metadata(metadata_path: &Path, metadata: &AppMetadata) -> io::Res
     fs::write(metadata_path, contents).await
 }
 
-async fn read_app(app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
-    let Some(id) = app_dir.file_name().and_then(|name| name.to_str()) else {
-        warn!(
-            "skipping app directory `{}`: directory name is not valid UTF-8",
-            app_dir.display()
-        );
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("app directory `{}` has an invalid name", app_dir.display()),
-        ));
-    };
-
-    let metadata = read_metadata(id, metadata_path).await?;
-
-    Ok(App {
-        id: id.to_owned(),
-        name: metadata.name,
-        description: metadata.description,
-        last_viewed_at: metadata.last_viewed_at,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::{fs as std_fs, path::PathBuf};
@@ -601,6 +619,13 @@ mod tests {
             "// bridge",
         )
         .expect("write base bridge");
+        std_fs::write(
+            base_app_dir
+                .join(SOURCE_DIRECTORY)
+                .join(source::BANNER_FILE),
+            "<svg></svg>",
+        )
+        .expect("write base banner");
     }
 
     fn assert_prefixed_uuid(id: &str) {
@@ -680,6 +705,13 @@ mod tests {
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         assert!(app_dir.join(SOURCE_DIRECTORY).join("index.html").is_file());
         assert!(app_dir.join(SOURCE_DIRECTORY).join("bridge.js").is_file());
+        assert!(
+            app_dir
+                .join(SOURCE_DIRECTORY)
+                .join(source::BANNER_FILE)
+                .is_file()
+        );
+        assert_eq!(app.banner_url, Some(source::build_banner_url(&app.id)));
 
         let metadata: serde_json::Value = serde_json::from_str(
             &std_fs::read_to_string(app_dir.join(METADATA_FILE)).expect("read metadata"),
@@ -692,6 +724,41 @@ mod tests {
             .expect("create duplicate app");
         assert_ne!(duplicate.id, app.id);
         assert_prefixed_uuid(&duplicate.id);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn omits_banner_url_when_banner_is_missing() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let app =
+            tauri::async_runtime::block_on(service.create("No Banner", "")).expect("create app");
+        assert!(app.banner_url.is_some());
+
+        std_fs::remove_file(
+            data_dir
+                .join(APPS_DIRECTORY)
+                .join(&app.id)
+                .join(SOURCE_DIRECTORY)
+                .join(source::BANNER_FILE),
+        )
+        .expect("remove banner");
+
+        let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+            .expect("list apps");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].banner_url, None);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }

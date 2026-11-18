@@ -5,6 +5,7 @@ export interface App {
   id: string;
   name: string;
   description: string;
+  banner_url: string | null;
   last_viewed_at: number | null;
 }
 

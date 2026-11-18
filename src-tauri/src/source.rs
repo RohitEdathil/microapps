@@ -17,12 +17,25 @@ pub const SCHEME: &str = "microapp";
 /// Entry point served when the request path names only an app.
 pub const INDEX_FILE: &str = "index.html";
 
+/// Illustration the host shows on an app's card, when the app provides one.
+pub const BANNER_FILE: &str = "banner.svg";
+
 /// URL of an app's `index.html`.
+pub fn build_source_url(app_id: &str) -> String {
+    build_asset_url(app_id, INDEX_FILE)
+}
+
+/// URL of an app's card banner.
+pub fn build_banner_url(app_id: &str) -> String {
+    build_asset_url(app_id, BANNER_FILE)
+}
+
+/// URL of one file inside an app's source directory.
 ///
 /// App ids are URL-safe by construction (see `AppService::app_dir`), so the id
 /// can be inserted into the path directly.
-pub fn build_source_url(app_id: &str) -> String {
-    format!("{}/{app_id}/{INDEX_FILE}", base_url())
+fn build_asset_url(app_id: &str, file: &str) -> String {
+    format!("{}/{app_id}/{file}", base_url())
 }
 
 /// Base URL of the app source protocol on the current platform.

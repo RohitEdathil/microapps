@@ -1,0 +1,88 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 800 300"
+  width="800"
+  height="300"
+  role="img"
+  aria-label="Decorative app illustration"
+>
+  <!--
+    This illustration is shown on the app's card in the host. Replace it with
+    your own artwork to give the app a custom banner. Keep the file at
+    src/banner.svg and prefer a wide aspect ratio (around 8:3).
+  -->
+  <defs>
+    <linearGradient id="banner-background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eef3ff" />
+      <stop offset="0.55" stop-color="#dfe9ff" />
+      <stop offset="1" stop-color="#d3e4ff" />
+    </linearGradient>
+    <linearGradient id="banner-card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="1" stop-color="#f4f8ff" />
+    </linearGradient>
+    <linearGradient id="banner-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7aa2ff" />
+      <stop offset="1" stop-color="#4f7cf5" />
+    </linearGradient>
+  </defs>
+
+  <rect width="800" height="300" fill="url(#banner-background)" />
+
+  <circle cx="706" cy="48" r="180" fill="#ffffff" opacity="0.5" />
+  <circle cx="58" cy="286" r="132" fill="#bfd5ff" opacity="0.5" />
+  <circle cx="748" cy="262" r="96" fill="#c9dcff" opacity="0.35" />
+
+  <!-- Stacked window behind the main card. -->
+  <g transform="rotate(-6 430 160)">
+    <rect x="286" y="98" width="252" height="148" rx="22" fill="#c3d6ff" opacity="0.9" />
+  </g>
+
+  <!-- Main app window. -->
+  <g transform="rotate(-2 440 152)">
+    <rect
+      x="352"
+      y="72"
+      width="264"
+      height="162"
+      rx="20"
+      fill="url(#banner-card)"
+      stroke="#ffffff"
+      stroke-width="2"
+    />
+    <circle cx="380" cy="102" r="6" fill="#ff9aa2" />
+    <circle cx="400" cy="102" r="6" fill="#ffd166" />
+    <circle cx="420" cy="102" r="6" fill="#7bd88f" />
+    <rect x="374" y="128" width="150" height="12" rx="6" fill="#e3ecff" />
+    <rect x="374" y="152" width="184" height="10" rx="5" fill="#edf2ff" />
+    <rect x="374" y="174" width="110" height="10" rx="5" fill="#edf2ff" />
+    <rect x="374" y="196" width="72" height="18" rx="9" fill="url(#banner-accent)" />
+  </g>
+
+  <!-- Trend badge. -->
+  <circle cx="640" cy="205" r="46" fill="#ffffff" opacity="0.92" />
+  <path
+    d="M620 216 l14 -18 10 12 9 -26 13 32"
+    fill="none"
+    stroke="#4f7cf5"
+    stroke-width="6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Sparkles and dots. -->
+  <g fill="#ffffff" opacity="0.9">
+    <path
+      d="M186 76 c2 12 6 16 18 18 c-12 2 -16 6 -18 18 c-2 -12 -6 -16 -18 -18 c12 -2 16 -6 18 -18Z"
+    />
+    <path
+      d="M676 84 c1.5 9 4.5 12 13.5 13.5 c-9 1.5 -12 4.5 -13.5 13.5 c-1.5 -9 -4.5 -12 -13.5 -13.5 c9 -1.5 12 -4.5 13.5 -13.5Z"
+      opacity="0.7"
+    />
+  </g>
+  <g fill="#9fbcff" opacity="0.6">
+    <circle cx="236" cy="214" r="7" />
+    <circle cx="206" cy="238" r="4" />
+    <circle cx="258" cy="242" r="4.5" />
+  </g>
+</svg>

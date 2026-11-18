@@ -1,6 +1,6 @@
 .app-card-menu {
   position: absolute;
-  top: 0.85rem;
+  top: calc(var(--app-card-banner-height, 6rem) + 0.75rem);
   right: 0.85rem;
 }
 

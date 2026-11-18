@@ -13,6 +13,7 @@ An app is a directory whose name is the app id:
 └── src/
     ├── index.html
     ├── app.js
+    ├── banner.svg
     ├── bridge.js
     └── styles.css
 ```
@@ -23,6 +24,18 @@ An app is a directory whose name is the app id:
   `src/`.
 - New apps are copied from the runtime's base app, which already contains
   `metadata.json` and the `src/` skeleton.
+
+## App card banner
+
+`src/banner.svg` is an illustration shown on the app's card in the host app
+list. Replace it with your own artwork to customize the card.
+
+- Keep the file at `src/banner.svg`; delete it and the host shows a plain
+  gradient instead.
+- Use a wide illustration, around 8:3. The host crops it to fit the card, so
+  keep important details near the center.
+- The banner is served like any other app asset, so you can also reference it
+  from your own UI with `./banner.svg`.
 
 ## Read-only files
 
@@ -107,6 +120,8 @@ Before finishing, confirm:
 - [ ] `metadata.json` exists at the app root and has a `name`.
 - [ ] `src/index.html` exists and loads `./bridge.js` before app code.
 - [ ] `bridge.js` is unchanged.
+- [ ] `src/banner.svg` exists and fits the card (delete it for a plain
+      gradient).
 - [ ] The app reads metadata through `window.microapps.ready`.
 - [ ] Every asset is local and referenced with a relative path.
 - [ ] There is no network access, storage, popup, form, or navigation.

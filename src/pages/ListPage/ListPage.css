@@ -37,14 +37,14 @@
 }
 
 .app-card {
+  --app-card-banner-height: 6rem;
+
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 0.75rem;
   box-sizing: border-box;
-  height: 11.5rem;
-  padding: 1.25rem;
+  min-height: 15rem;
   border: 1px solid rgba(15, 15, 15, 0.1);
   border-radius: 14px;
   background-color: #ffffff;
@@ -73,21 +73,50 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 0.75rem;
   color: inherit;
   text-decoration: none;
 }
 
 .app-card-link:focus-visible {
   outline: 3px solid rgba(57, 108, 216, 0.35);
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
 .app-card-link:hover h2 {
   color: #396cd8;
 }
 
-.app-card-link h2 {
+.app-card-banner {
+  flex-shrink: 0;
+  height: var(--app-card-banner-height);
+  overflow: hidden;
+  border-radius: 13px 13px 0 0;
+  border-bottom: 1px solid rgba(15, 15, 15, 0.06);
+  background-color: #f4f6f9;
+  background-image: radial-gradient(
+    circle,
+    rgba(57, 108, 216, 0.18) 1px,
+    transparent 1px
+  );
+  background-size: 14px 14px;
+}
+
+.app-card-banner img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.app-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+.app-card-body h2 {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -202,6 +231,16 @@
   .status-card {
     border-color: #3a3a3a;
     background-color: #1f1f1f;
+  }
+
+  .app-card-banner {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+    background-color: #262626;
+    background-image: radial-gradient(
+      circle,
+      rgba(255, 255, 255, 0.12) 1px,
+      transparent 1px
+    );
   }
 
   .status-card {
