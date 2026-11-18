@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use http_body_util::BodyExt;
 use tauri::{
     Manager, Runtime, UriSchemeContext, UriSchemeResponder,
@@ -5,6 +7,7 @@ use tauri::{
         HeaderValue, Request, Response, StatusCode, Uri,
         header::{self, HeaderName},
     },
+    path::BaseDirectory,
 };
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
@@ -20,6 +23,15 @@ pub const INDEX_FILE: &str = "index.html";
 /// Illustration the host shows on an app's card, when the app provides one.
 pub const BANNER_FILE: &str = "banner.svg";
 
+/// First path segment reserved for runtime-provided assets shared by every app.
+pub const PLATFORM_SEGMENT: &str = "platform";
+
+/// Default card illustration served from the platform directory.
+pub const DEFAULT_BANNER_PATH: &str = "svg/default_banner.svg";
+
+/// Platform directory inside the bundled resources.
+const PLATFORM_RESOURCE_PATH: &str = "resources/platform";
+
 /// URL of an app's `index.html`.
 pub fn build_source_url(app_id: &str) -> String {
     build_asset_url(app_id, INDEX_FILE)
@@ -28,6 +40,11 @@ pub fn build_source_url(app_id: &str) -> String {
 /// URL of an app's card banner.
 pub fn build_banner_url(app_id: &str) -> String {
     build_asset_url(app_id, BANNER_FILE)
+}
+
+/// URL of the runtime-provided default card banner.
+pub fn build_default_banner_url() -> String {
+    format!("{}/{PLATFORM_SEGMENT}/{DEFAULT_BANNER_PATH}", base_url())
 }
 
 /// URL of one file inside an app's source directory.
@@ -52,41 +69,56 @@ fn base_url() -> &'static str {
 
 /// Serves one request from the custom `microapp://` protocol.
 ///
-/// Paths have the shape `/<app-id>/<file>`; an empty `<file>` serves the app's
-/// `index.html`. `ServeDir` handles path sanitization, MIME types and ranges.
+/// App paths have the shape `/<app-id>/<file>`; an empty `<file>` serves the
+/// app's `index.html`. Paths starting with `/platform/` serve runtime-provided
+/// assets shared by every app. `ServeDir` handles path sanitization, MIME types
+/// and ranges.
 pub fn serve<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
     let app = ctx.app_handle().clone();
+    let platform_dir = app
+        .path()
+        .resolve(PLATFORM_RESOURCE_PATH, BaseDirectory::Resource);
 
     tauri::async_runtime::spawn(async move {
-        let response = match app.try_state::<AppService>() {
-            Some(service) => serve_request(&service, request).await,
-            None => error_response(
+        let response = match (app.try_state::<AppService>(), platform_dir) {
+            (Some(service), Ok(platform_dir)) => {
+                serve_request(&service, &platform_dir, request).await
+            }
+            (None, _) => error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "app service is unavailable",
             ),
+            (_, Err(error)) => {
+                log::warn!("failed to resolve the platform directory: {error}");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "platform is unavailable")
+            }
         };
 
         responder.respond(response);
     });
 }
 
-async fn serve_request(service: &AppService, mut request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+async fn serve_request(
+    service: &AppService,
+    platform_dir: &Path,
+    mut request: Request<Vec<u8>>,
+) -> Response<Vec<u8>> {
     let request_path = request.uri().path().to_owned();
 
-    let Some((app_id, path)) = split_request_path(&request_path) else {
-        return error_response(StatusCode::BAD_REQUEST, "invalid source path");
-    };
-
-    let root = match service.source_dir(&app_id) {
-        Ok(root) => root,
-        Err(error) => {
-            log::warn!("failed to serve source path `{request_path}`: {error}");
-            return error_response(StatusCode::NOT_FOUND, "source file not found");
-        }
+    let (root, path) = match parse_request_path(&request_path) {
+        Some(RequestTarget::App { id, path }) => match service.source_dir(&id) {
+            Ok(root) => (root, path),
+            Err(error) => {
+                log::warn!("failed to serve source path `{request_path}`: {error}");
+                return error_response(StatusCode::NOT_FOUND, "source file not found");
+            }
+        },
+        Some(RequestTarget::Platform { path }) => (platform_dir.to_path_buf(), path),
+        None => return error_response(StatusCode::BAD_REQUEST, "invalid source path"),
     };
 
     let Ok(uri) = path.parse::<Uri>() else {
@@ -138,20 +170,34 @@ async fn serve_request(service: &AppService, mut request: Request<Vec<u8>>) -> R
     Response::from_parts(parts, body.to_vec())
 }
 
-/// Splits `/<app-id>/<rest>` into the app id and the path passed to the file
-/// service.
-///
-/// App ids are URL-safe (and validated by `AppService`), so no decoding is
-/// needed here. The remainder stays percent-encoded for `ServeDir`.
-fn split_request_path(path: &str) -> Option<(String, String)> {
-    let path = path.trim_start_matches('/');
-    let (app_id, rest) = path.split_once('/').unwrap_or((path, ""));
+/// A request target resolved from a protocol path.
+#[derive(Debug, PartialEq, Eq)]
+enum RequestTarget {
+    /// A file inside one app's source directory.
+    App { id: String, path: String },
+    /// A file inside the runtime's shared platform directory.
+    Platform { path: String },
+}
 
-    if app_id.is_empty() {
+/// Parses a protocol path into the app or platform target it names.
+fn parse_request_path(path: &str) -> Option<RequestTarget> {
+    let path = path.trim_start_matches('/');
+    let (segment, rest) = path.split_once('/').unwrap_or((path, ""));
+
+    if segment.is_empty() {
         return None;
     }
 
-    Some((app_id.to_owned(), format!("/{rest}")))
+    let path = format!("/{rest}");
+
+    if segment == PLATFORM_SEGMENT {
+        Some(RequestTarget::Platform { path })
+    } else {
+        Some(RequestTarget::App {
+            id: segment.to_owned(),
+            path,
+        })
+    }
 }
 
 fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
@@ -237,6 +283,7 @@ mod tests {
         std::fs::write(source_dir.join(INDEX_FILE), b"<h1>hello</h1>").expect("write index");
         std::fs::write(data_dir.join("apps").join("secret.txt"), b"secret").expect("write secret");
 
+        let platform_dir = data_dir.join(PLATFORM_SEGMENT);
         let service = AppService::new(
             &Config {
                 data_dir: data_dir.clone(),
@@ -246,6 +293,7 @@ mod tests {
 
         let response = tauri::async_runtime::block_on(serve_request(
             &service,
+            &platform_dir,
             request(&format!("/{APP_ID}/index.html")),
         ));
 
@@ -260,12 +308,16 @@ mod tests {
             "text/html"
         );
 
-        let index =
-            tauri::async_runtime::block_on(serve_request(&service, request(&format!("/{APP_ID}"))));
+        let index = tauri::async_runtime::block_on(serve_request(
+            &service,
+            &platform_dir,
+            request(&format!("/{APP_ID}")),
+        ));
         assert_eq!(index.body().as_slice(), b"<h1>hello</h1>");
 
         let escaped = tauri::async_runtime::block_on(serve_request(
             &service,
+            &platform_dir,
             request(&format!("/{APP_ID}/../../secret.txt")),
         ));
         assert_eq!(escaped.status(), StatusCode::NOT_FOUND);
@@ -274,24 +326,85 @@ mod tests {
     }
 
     #[test]
-    fn splits_app_id_from_path() {
+    fn parses_request_path() {
+        let app = |path: &str| {
+            Some(RequestTarget::App {
+                id: APP_ID.to_owned(),
+                path: path.to_owned(),
+            })
+        };
+
+        assert_eq!(parse_request_path(&format!("/{APP_ID}")), app("/"));
         assert_eq!(
-            split_request_path(&format!("/{APP_ID}")),
-            Some((APP_ID.to_owned(), "/".to_owned()))
+            parse_request_path(&format!("/{APP_ID}/index.html")),
+            app("/index.html")
         );
         assert_eq!(
-            split_request_path(&format!("/{APP_ID}/index.html")),
-            Some((APP_ID.to_owned(), "/index.html".to_owned()))
+            parse_request_path(&format!("/{APP_ID}/assets/app.js")),
+            app("/assets/app.js")
         );
         assert_eq!(
-            split_request_path(&format!("/{APP_ID}/assets/app.js")),
-            Some((APP_ID.to_owned(), "/assets/app.js".to_owned()))
+            parse_request_path(&format!("/{APP_ID}/a%20b.txt")),
+            app("/a%20b.txt")
         );
         assert_eq!(
-            split_request_path(&format!("/{APP_ID}/a%20b.txt")),
-            Some((APP_ID.to_owned(), "/a%20b.txt".to_owned()))
+            parse_request_path("/platform/scripts/bridge.js"),
+            Some(RequestTarget::Platform {
+                path: "/scripts/bridge.js".to_owned(),
+            })
         );
-        assert!(split_request_path("/").is_none());
+        assert!(parse_request_path("/").is_none());
+    }
+
+    #[test]
+    fn builds_default_banner_url() {
+        let url = build_default_banner_url();
+
+        assert!(
+            url.ends_with("/platform/svg/default_banner.svg"),
+            "unexpected default banner URL: {url}"
+        );
+    }
+
+    #[test]
+    fn serves_platform_assets() {
+        let data_dir = temp_data_dir();
+        let platform_dir = data_dir.join(PLATFORM_SEGMENT);
+        let bridge_path = platform_dir.join("scripts").join("bridge.js");
+
+        std::fs::create_dir_all(bridge_path.parent().expect("bridge parent"))
+            .expect("create platform directory");
+        std::fs::write(&bridge_path, b"// bridge").expect("write bridge");
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            data_dir.join("base_app"),
+        );
+
+        let response = tauri::async_runtime::block_on(serve_request(
+            &service,
+            &platform_dir,
+            request("/platform/scripts/bridge.js"),
+        ));
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body().as_slice(), b"// bridge");
+
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .expect("content type")
+            .to_str()
+            .expect("utf-8 header");
+        assert!(
+            content_type.starts_with("text/javascript")
+                || content_type.starts_with("application/javascript"),
+            "unexpected content type: {content_type}"
+        );
+
+        std::fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
 
     #[test]
@@ -304,6 +417,7 @@ mod tests {
                 },
                 data_dir.join("base_app"),
             ),
+            &data_dir.join(PLATFORM_SEGMENT),
             request("/"),
         ));
 

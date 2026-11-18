@@ -13,8 +13,6 @@ An app is a directory whose name is the app id:
 └── src/
     ├── index.html
     ├── app.js
-    ├── banner.svg
-    ├── bridge.js
     └── styles.css
 ```
 
@@ -22,37 +20,41 @@ An app is a directory whose name is the app id:
 - `src/index.html` is required; it is the app entry point.
 - All other app files are yours to organize, as long as they stay under
   `src/`.
+- `src/banner.svg` is optional but recommended; add it to override the default
+  card banner.
 - New apps are copied from the runtime's base app, which already contains
   `metadata.json` and the `src/` skeleton.
+- Runtime-provided files, such as the host bridge, are not part of the app
+  directory. They are served from `/platform/` and shared by every app.
 
 ## App card banner
 
-`src/banner.svg` is an illustration shown on the app's card in the host app
-list. Replace it with your own artwork to customize the card.
+The host shows a default banner on the app's card. Creating a custom
+`src/banner.svg` is always recommended so the app is easy to recognize.
 
-- Keep the file at `src/banner.svg`; delete it and the host shows a plain
-  gradient instead.
+- Add the banner at `src/banner.svg` to override the runtime's default.
 - Use a wide illustration, around 8:3. The host crops it to fit the card, so
   keep important details near the center.
-- The banner is served like any other app asset, so you can also reference it
+- Your banner is served like any other app asset, so you can also reference it
   from your own UI with `./banner.svg`.
 
-## Read-only files
+## Runtime-provided files
 
-Some files are provided and owned by the runtime.
+Files under `/platform/` are provided and owned by the runtime.
 
-- `src/bridge.js` is **read-only**. Do not edit, rename, move, or delete it,
-  and do not overwrite it with your own version.
-- Treat any file marked `READ-ONLY` the same way.
-- The runtime may replace read-only files when the app is upgraded, so changes
-  to them are lost.
+- `/platform/scripts/bridge.js` is the host bridge and is **read-only**. Load
+  it from that URL; do not copy it into `src/` or overwrite it with your own
+  version.
+- Treat any file under `/platform/` as read-only.
+- The runtime may replace these files when the app is upgraded, so changes to
+  them are lost.
 
 ## Host communication
 
-Load `bridge.js` before your own scripts and use it for everything:
+Load the platform bridge before your own scripts and use it for everything:
 
 ```html
-<script src="./bridge.js" defer></script>
+<script src="/platform/scripts/bridge.js" defer></script>
 <script src="./app.js" defer></script>
 ```
 
@@ -64,8 +66,9 @@ console.log(app.name, app.description);
 
 - `window.microapps.ready` resolves with the app metadata (`id`, `name`,
   `description`).
-- When the page is opened outside the runtime (for example, a plain browser
-  preview), `ready` resolves to `null`.
+- When the page is opened outside the runtime, platform files are not served,
+  so `window.microapps` may be undefined. Guard access if you support plain
+  browser previews.
 - Never call `window.parent.postMessage` yourself and never listen for
   `microapps:*` messages directly. `bridge.js` owns the handshake.
 
@@ -90,9 +93,11 @@ Policy with every response.
 
 ## Assets
 
-- Reference files with relative paths from `index.html`, for example
-  `./styles.css`, `./app.js`, `./bridge.js`.
-- Do not use absolute paths, `..` traversal, or paths outside `src/`.
+- Reference your own files with relative paths from `index.html`, for example
+  `./styles.css` and `./app.js`.
+- Reference runtime-provided files with their `/platform/...` URL, for example
+  `/platform/scripts/bridge.js`.
+- Do not use other absolute paths, `..` traversal, or paths outside `src/`.
 - Prefer plain HTML, CSS and JavaScript. There is no build step: the runtime
   serves these files as they are.
 
@@ -118,11 +123,12 @@ Policy with every response.
 Before finishing, confirm:
 
 - [ ] `metadata.json` exists at the app root and has a `name`.
-- [ ] `src/index.html` exists and loads `./bridge.js` before app code.
-- [ ] `bridge.js` is unchanged.
-- [ ] `src/banner.svg` exists and fits the card (delete it for a plain
-      gradient).
+- [ ] `src/index.html` exists and loads `/platform/scripts/bridge.js` before
+      app code.
+- [ ] No copy of `bridge.js` exists under `src/`.
+- [ ] A custom `src/banner.svg` was created and fits the card (creating one is
+      always recommended).
 - [ ] The app reads metadata through `window.microapps.ready`.
-- [ ] Every asset is local and referenced with a relative path.
+- [ ] Every asset is either local under `src/` or a `/platform/...` URL.
 - [ ] There is no network access, storage, popup, form, or navigation.
 - [ ] No inline scripts, `eval`, or Tauri APIs are used.

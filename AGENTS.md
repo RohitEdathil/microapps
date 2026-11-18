@@ -54,12 +54,13 @@ src/
 src-tauri/
 ├── resources/        Bundled runtime resources
 │   ├── instructions.md  Guidelines for agents building an app
-│   └── base_app/     Template copied into new apps
+│   ├── base_app/     Template copied into new apps
+│   └── platform/     Runtime assets served to every app under /platform
 └── src/
     ├── lib.rs        Builder, plugins, protocol registration, setup
     ├── commands.rs   Tauri command handlers
     ├── apps.rs       AppService: list/get/source_dir/get_app_url
-    ├── source.rs     microapp:// protocol (ServeDir + CSP)
+    ├── source.rs     microapp:// protocol (app + platform assets, CSP)
     ├── config.rs     MICROAPPS_DATA_DIR / platform data dir
     └── store.rs      Data store directory initialization
 ```
@@ -72,7 +73,6 @@ Data store layout:
 └── src/
     ├── index.html
     ├── app.js
-    ├── banner.svg
     └── styles.css
 ```
 
@@ -130,6 +130,10 @@ local data, not source changes.
   `<data-dir>/apps/<app-id>/src`. It extracts the app id, validates it
   via `AppService::source_dir`, rewrites the URI to `/<rest>`, and delegates
   to `tower_http::services::ServeDir`.
+- `source.rs` also serves `/<platform-segment>/<rest>` from
+  `resources/platform`. That route is shared by every app and holds
+  runtime-owned assets such as `scripts/bridge.js`. Apps reference them with
+  root-relative URLs; keep platform assets out of app `src/` directories.
 - `ServeDir` handles traversal rejection, `index.html`, MIME types, ranges and
   conditional requests. Symlink containment is deliberately not checked:
   app files are created by the runtime. Do not reintroduce canonicalization
@@ -149,13 +153,17 @@ local data, not source changes.
 
 - Runtime-provided files live in `src-tauri/resources` and are bundled with
   `bundle.resources` as `resources/**/*`. Resolve them with
-  `app.path().resolve("resources/base_app", BaseDirectory::Resource)`. In
-  development Tauri copies them to `target/<profile>/resources`.
+  `app.path().resolve(..., BaseDirectory::Resource)`. In development Tauri
+  copies them to `target/<profile>/resources`.
 - `base_app` is the template copied into `<data-dir>/apps/<app-id>` when an app
-  is created. Its `src/bridge.js` is read-only for app builders: do
-  not edit it, and keep it in sync with the host bridge in
-  `src/services/bridge.ts`. Its `src/banner.svg` is the default illustration
-  shown on the app card; app builders may replace it.
+  is created. It contains `metadata.json` and the `src/` skeleton, without a
+  banner.
+- `platform` holds runtime-owned assets shared by every app, such as
+  `scripts/bridge.js` and `svg/default_banner.svg`. They are served by
+  `source.rs` under `/platform/`, so they never live alongside
+  agent-generated app code. Keep the bridge in sync with the host bridge in
+  `src/services/bridge.ts`. The default banner is used when an app has no
+  `src/banner.svg`.
 - `instructions.md` is the guideline document given to agents that build apps.
 
 ## Conventions
@@ -178,8 +186,8 @@ local data, not source changes.
 - `README.md` is user-maintained. Do not modify it unless explicitly asked.
 - Do not edit generated or local-only paths: `dist/`, `node_modules/`,
   `.microapps/`, and `src-tauri/target/`.
-- Do not edit files marked read-only inside an app, such as
-  `src/bridge.js`; they are provided and replaced by the runtime.
+- Runtime-owned assets live under `src-tauri/resources/platform` and are
+  served at `/platform/...`; never copy them into an app's `src/` directory.
 
 ## Adding a Tauri command
 

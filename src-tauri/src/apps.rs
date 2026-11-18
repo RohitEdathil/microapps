@@ -341,13 +341,16 @@ impl AppService {
         Ok(self.app_dir(id)?.join(SOURCE_DIRECTORY))
     }
 
-    /// URL of the app's card banner, when it ships a `banner.svg`.
+    /// URL of the app's card banner: its own `banner.svg` when present,
+    /// otherwise the runtime-provided default.
     async fn banner_url(&self, id: &str) -> Option<String> {
         let banner_path = self.source_dir(id).ok()?.join(source::BANNER_FILE);
 
-        is_file(&banner_path)
-            .await
-            .then(|| source::build_banner_url(id))
+        if is_file(&banner_path).await {
+            Some(source::build_banner_url(id))
+        } else {
+            Some(source::build_default_banner_url())
+        }
     }
 
     /// Resolves the URL of an app's source, verifying that it exists.
@@ -614,18 +617,6 @@ mod tests {
             "<h1>New App</h1>",
         )
         .expect("write base index");
-        std_fs::write(
-            base_app_dir.join(SOURCE_DIRECTORY).join("bridge.js"),
-            "// bridge",
-        )
-        .expect("write base bridge");
-        std_fs::write(
-            base_app_dir
-                .join(SOURCE_DIRECTORY)
-                .join(source::BANNER_FILE),
-            "<svg></svg>",
-        )
-        .expect("write base banner");
     }
 
     fn assert_prefixed_uuid(id: &str) {
@@ -704,14 +695,7 @@ mod tests {
 
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         assert!(app_dir.join(SOURCE_DIRECTORY).join("index.html").is_file());
-        assert!(app_dir.join(SOURCE_DIRECTORY).join("bridge.js").is_file());
-        assert!(
-            app_dir
-                .join(SOURCE_DIRECTORY)
-                .join(source::BANNER_FILE)
-                .is_file()
-        );
-        assert_eq!(app.banner_url, Some(source::build_banner_url(&app.id)));
+        assert_eq!(app.banner_url, Some(source::build_default_banner_url()));
 
         let metadata: serde_json::Value = serde_json::from_str(
             &std_fs::read_to_string(app_dir.join(METADATA_FILE)).expect("read metadata"),
@@ -729,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn omits_banner_url_when_banner_is_missing() {
+    fn falls_back_to_the_default_banner() {
         let data_dir = temp_data_dir();
         let base_app_dir = data_dir.join("base_app");
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
@@ -744,21 +728,32 @@ mod tests {
 
         let app =
             tauri::async_runtime::block_on(service.create("No Banner", "")).expect("create app");
-        assert!(app.banner_url.is_some());
+        assert_eq!(app.banner_url, Some(source::build_default_banner_url()));
 
-        std_fs::remove_file(
-            data_dir
-                .join(APPS_DIRECTORY)
-                .join(&app.id)
-                .join(SOURCE_DIRECTORY)
-                .join(source::BANNER_FILE),
-        )
-        .expect("remove banner");
+        let banner_path = data_dir
+            .join(APPS_DIRECTORY)
+            .join(&app.id)
+            .join(SOURCE_DIRECTORY)
+            .join(source::BANNER_FILE);
+        std_fs::write(&banner_path, "<svg></svg>").expect("write banner");
 
         let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
             .expect("list apps");
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].banner_url, None);
+        assert_eq!(
+            listed[0].banner_url,
+            Some(source::build_banner_url(&app.id))
+        );
+
+        std_fs::remove_file(&banner_path).expect("remove banner");
+
+        let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+            .expect("list apps");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].banner_url,
+            Some(source::build_default_banner_url())
+        );
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
