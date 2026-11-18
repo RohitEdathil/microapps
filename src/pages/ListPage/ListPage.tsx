@@ -3,9 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import Button from "../../components/Button";
 import { PlusIcon } from "../../icons";
 import { appRoute } from "../../router";
-import { listApps, type App } from "../../services/apps";
+import {
+  listApps,
+  type App,
+  type AppSortColumn,
+} from "../../services/apps";
 import { formatLastViewed } from "../../utils/date_utils";
 import AppCardMenu from "./components/AppCardMenu";
+import AppToolbar from "./components/AppToolbar";
 import CreateAppDialog from "./components/CreateAppDialog";
 import DeleteAppDialog from "./components/DeleteAppDialog";
 import "./ListPage.css";
@@ -15,6 +20,9 @@ function ListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [query, setQuery] = useState("");
+  const [sortColumn, setSortColumn] = useState<AppSortColumn>("name");
+  const [sortDescending, setSortDescending] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<App | null>(null);
   const [pendingDelete, setPendingDelete] = useState<App | null>(null);
@@ -24,7 +32,7 @@ function ListPage() {
 
     async function load() {
       try {
-        const loadedApps = await listApps();
+        const loadedApps = await listApps(query, sortColumn, sortDescending);
 
         if (!cancelled) {
           setApps(loadedApps);
@@ -46,7 +54,7 @@ function ListPage() {
     return () => {
       cancelled = true;
     };
-  }, [reloadToken]);
+  }, [reloadToken, query, sortColumn, sortDescending]);
 
   const reloadApps = useCallback(() => {
     setReloadToken((token) => token + 1);
@@ -93,11 +101,30 @@ function ListPage() {
         </Button>
       </header>
 
+      <AppToolbar
+        query={query}
+        onQueryChange={setQuery}
+        sortColumn={sortColumn}
+        sortDescending={sortDescending}
+        onSortChange={(column, descending) => {
+          setSortColumn(column);
+          setSortDescending(descending);
+        }}
+      />
+
       {apps.length === 0 ? (
-        <section className="empty-state">
-          <h2>No apps found</h2>
-          <p>Create your first app to get started.</p>
-        </section>
+        query === "" ? (
+          <section className="empty-state">
+            <h2>No apps found</h2>
+            <p>Create your first app to get started.</p>
+          </section>
+        ) : (
+          <section className="empty-state">
+            <h2>No matching apps</h2>
+            <p>No apps match your search.</p>
+            <Button onClick={() => setQuery("")}>Clear search</Button>
+          </section>
+        )
       ) : (
         <ul className="app-grid">
           {apps.map((app) => (

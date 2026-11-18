@@ -9,7 +9,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  margin-bottom: 2rem;
+  margin-bottom: 1.5rem;
 }
 
 .page-header h1 {
@@ -136,6 +136,12 @@
 .empty-state p {
   margin: 0;
   color: #6b6b6b;
+}
+
+.empty-state .button {
+  margin-top: 1rem;
+  padding: 0.5em 0.9em;
+  font-size: 0.9rem;
 }
 
 .status-card {

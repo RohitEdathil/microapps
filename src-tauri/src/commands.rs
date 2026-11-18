@@ -1,6 +1,6 @@
 use tauri::{Runtime, State, ipc::Invoke};
 
-use crate::apps::{App, AppService, LoadedApp};
+use crate::apps::{App, AppService, AppSortColumn, LoadedApp};
 
 /// Builds the invoke handler for every Tauri command.
 ///
@@ -11,8 +11,20 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 
 /// Tauri command that exposes [`AppService::list`] to the host UI.
 #[tauri::command]
-pub async fn list_apps(service: State<'_, AppService>) -> Result<Vec<App>, String> {
-    service.list().await.map_err(|error| error.to_string())
+pub async fn list_apps(
+    query: Option<String>,
+    sort: Option<AppSortColumn>,
+    descending: Option<bool>,
+    service: State<'_, AppService>,
+) -> Result<Vec<App>, String> {
+    service
+        .list(
+            query.as_deref().unwrap_or_default(),
+            sort.unwrap_or_default(),
+            descending.unwrap_or(false),
+        )
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Tauri command that creates a new app from the base app template.

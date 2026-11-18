@@ -14,9 +14,18 @@ export interface LoadedApp {
   source_url: string;
 }
 
-/** Lists every app found in the apps directory of the data store. */
-export async function listApps(): Promise<App[]> {
-  return await invoke<App[]>("list_apps");
+/** Column the app list can be sorted by. */
+export type AppSortColumn = "name" | "last-viewed";
+
+/**
+ * Lists apps from the data store, filtered by `query` and ordered by `sort`.
+ */
+export async function listApps(
+  query: string,
+  sort: AppSortColumn,
+  descending: boolean,
+): Promise<App[]> {
+  return await invoke<App[]>("list_apps", { query, sort, descending });
 }
 
 /**

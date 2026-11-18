@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -7,6 +8,7 @@ use std::{
 use log::warn;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
 use crate::{config::Config, source, store::APPS_DIRECTORY};
@@ -35,6 +37,15 @@ pub struct App {
 pub struct LoadedApp {
     pub app: App,
     pub source_url: String,
+}
+
+/// Columns the app list can be sorted by.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppSortColumn {
+    #[default]
+    Name,
+    LastViewed,
 }
 
 /// Shape of an app's `metadata.json` file.
@@ -70,8 +81,15 @@ impl AppService {
         }
     }
 
-    /// Lists every app that has a metadata file, sorted by name.
-    pub async fn list(&self) -> io::Result<Vec<App>> {
+    /// Lists every app that has a metadata file, keeping the apps that match
+    /// `query` and ordering them by `column`, descending when `descending` is
+    /// true.
+    pub async fn list(
+        &self,
+        query: &str,
+        column: AppSortColumn,
+        descending: bool,
+    ) -> io::Result<Vec<App>> {
         if !is_dir(&self.apps_dir).await {
             warn!(
                 "apps directory `{}` does not exist; returning an empty app list",
@@ -136,7 +154,9 @@ impl AppService {
             apps.push(app);
         }
 
-        apps.sort_by_key(|app| app.name.to_lowercase());
+        apps.retain(|app| matches_search(query, &[&app.name, &app.description]));
+        sort_apps(&mut apps, column, descending);
+
         Ok(apps)
     }
 
@@ -355,6 +375,91 @@ fn is_valid_app_id(id: &str) -> bool {
     Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid)
 }
 
+/// Normalizes text for search by stripping diacritics, lowercasing and
+/// collapsing every run of non-alphanumeric characters into one space.
+///
+/// For example, `"Café Menu"`, `"cafe-menu"` and `"CAFE  menu"` all normalize
+/// to `"cafe menu"`.
+fn normalize_search_text(text: &str) -> String {
+    fold_text(text)
+        .chars()
+        .map(|character| {
+            if character.is_alphanumeric() {
+                character
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether every whitespace-separated term in `query` occurs in `fields`.
+///
+/// Matching is substring-based on normalized text, so a query of `"cafe"` finds
+/// `"Café"` and `"the-cafe"`. An empty query matches every app.
+fn matches_search(query: &str, fields: &[&str]) -> bool {
+    let query = normalize_search_text(query);
+
+    if query.is_empty() {
+        return true;
+    }
+
+    let haystack = normalize_search_text(&fields.join(" "));
+
+    query.split(' ').all(|term| haystack.contains(term))
+}
+
+/// Orders `apps` in place by `column`, descending when `descending` is true.
+fn sort_apps(apps: &mut [App], column: AppSortColumn, descending: bool) {
+    apps.sort_by(|a, b| match column {
+        AppSortColumn::Name => {
+            let ordering = compare_names(a, b);
+
+            if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            }
+        }
+        AppSortColumn::LastViewed => {
+            compare_last_viewed(a, b, descending).then_with(|| compare_names(a, b))
+        }
+    });
+}
+
+/// Case- and accent-insensitive comparison of app names.
+fn compare_names(a: &App, b: &App) -> Ordering {
+    fold_text(&a.name).cmp(&fold_text(&b.name))
+}
+
+/// Compares view timestamps with apps that were never viewed last, regardless
+/// of direction.
+fn compare_last_viewed(a: &App, b: &App, descending: bool) -> Ordering {
+    match (a.last_viewed_at, b.last_viewed_at) {
+        (Some(a_time), Some(b_time)) => {
+            if descending {
+                b_time.cmp(&a_time)
+            } else {
+                a_time.cmp(&b_time)
+            }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Strips diacritics and lowercases text, leaving every other character as is.
+fn fold_text(text: &str) -> String {
+    text.nfkd()
+        .filter(|character| !is_combining_mark(*character))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Recursively copies the contents of `source` into `target`.
 ///
 /// The whole tree is copied on one blocking thread rather than one
@@ -470,23 +575,15 @@ async fn read_app(app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs as std_fs,
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::{fs as std_fs, path::PathBuf};
 
     use super::*;
 
     fn temp_data_dir() -> PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock before unix epoch")
-            .as_nanos();
-
         std::env::temp_dir().join(format!(
-            "microapps-apps-test-{}-{stamp}",
-            std::process::id()
+            "microapps-apps-test-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
         ))
     }
 
@@ -516,6 +613,22 @@ mod tests {
             "app id `{id}` does not contain a UUID"
         );
         assert!(is_valid_app_id(id), "app id `{id}` is not valid");
+    }
+
+    fn set_last_viewed(data_dir: &Path, app_id: &str, last_viewed_at: u64) {
+        let metadata_path = data_dir
+            .join(APPS_DIRECTORY)
+            .join(app_id)
+            .join(METADATA_FILE);
+        let mut metadata: serde_json::Value =
+            serde_json::from_str(&std_fs::read_to_string(&metadata_path).expect("read metadata"))
+                .expect("parse metadata");
+        metadata["last_viewed_at"] = serde_json::json!(last_viewed_at);
+        std_fs::write(
+            &metadata_path,
+            serde_json::to_string_pretty(&metadata).expect("serialize metadata"),
+        )
+        .expect("write metadata");
     }
 
     #[test]
@@ -579,6 +692,74 @@ mod tests {
             .expect("create duplicate app");
         assert_ne!(duplicate.id, app.id);
         assert_prefixed_uuid(&duplicate.id);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn filters_and_sorts_apps() {
+        let data_dir = temp_data_dir();
+        let base_app_dir = data_dir.join("base_app");
+        std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
+        write_base_app(&base_app_dir);
+
+        let service = AppService::new(
+            &Config {
+                data_dir: data_dir.clone(),
+            },
+            base_app_dir,
+        );
+
+        let cafe = tauri::async_runtime::block_on(service.create("Café Menu", "Coffee and cake"))
+            .expect("create app");
+        tauri::async_runtime::block_on(service.create("Beta", "Second app")).expect("create app");
+        let eclair =
+            tauri::async_runtime::block_on(service.create("Éclair", "")).expect("create app");
+
+        // Give the apps explicit view times; `Beta` was never viewed.
+        set_last_viewed(&data_dir, &cafe.id, 200);
+        set_last_viewed(&data_dir, &eclair.id, 100);
+
+        let list = |query: &str, column: AppSortColumn, descending: bool| {
+            tauri::async_runtime::block_on(service.list(query, column, descending))
+                .expect("list apps")
+                .into_iter()
+                .map(|app| app.name)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            list("", AppSortColumn::Name, false),
+            ["Beta", "Café Menu", "Éclair"]
+        );
+        assert_eq!(
+            list("", AppSortColumn::Name, true),
+            ["Éclair", "Café Menu", "Beta"]
+        );
+
+        // Normalized matching ignores case, diacritics and punctuation, and
+        // requires every term to occur in the name or description.
+        assert_eq!(list("cafe", AppSortColumn::Name, false), ["Café Menu"]);
+        assert_eq!(
+            list("CAKE  coffee", AppSortColumn::Name, false),
+            ["Café Menu"]
+        );
+        assert_eq!(
+            list("menu-coffee", AppSortColumn::Name, false),
+            ["Café Menu"]
+        );
+        assert_eq!(list("second", AppSortColumn::Name, false), ["Beta"]);
+        assert!(list("nothing", AppSortColumn::Name, false).is_empty());
+
+        // Never-viewed apps sort last in both directions.
+        assert_eq!(
+            list("", AppSortColumn::LastViewed, true),
+            ["Café Menu", "Éclair", "Beta"]
+        );
+        assert_eq!(
+            list("", AppSortColumn::LastViewed, false),
+            ["Éclair", "Café Menu", "Beta"]
+        );
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
@@ -664,7 +845,8 @@ mod tests {
         assert_eq!(loaded.app.description, "Description");
         assert_eq!(loaded.source_url, source::build_source_url(&loaded.app.id));
 
-        let listed = tauri::async_runtime::block_on(service.list()).expect("list apps");
+        let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+            .expect("list apps");
         assert_eq!(listed, vec![loaded.app.clone()]);
 
         let metadata: serde_json::Value = serde_json::from_str(
@@ -716,7 +898,7 @@ mod tests {
 
         assert!(!app_dir.exists());
         assert!(
-            tauri::async_runtime::block_on(service.list())
+            tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
                 .expect("list apps")
                 .is_empty()
         );
