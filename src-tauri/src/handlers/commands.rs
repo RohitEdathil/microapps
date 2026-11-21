@@ -1,6 +1,6 @@
 use tauri::{Runtime, State, ipc::Invoke};
 
-use crate::apps::{App, AppService, AppSortColumn, LoadedApp};
+use crate::services::apps::{App, AppService, AppSortColumn, LoadedApp};
 
 /// Builds the invoke handler for every Tauri command.
 ///

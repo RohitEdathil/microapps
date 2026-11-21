@@ -58,11 +58,14 @@ src-tauri/
 │   └── platform/     Runtime assets served to every app under /platform
 └── src/
     ├── lib.rs        Builder, plugins, protocol registration, setup
-    ├── commands.rs   Tauri command handlers
-    ├── apps.rs       AppService: list/get/source_dir/get_app_url
-    ├── source.rs     microapp:// protocol (app + platform assets, CSP)
-    ├── config.rs     MICROAPPS_DATA_DIR / platform data dir
-    └── store.rs      Data store directory initialization
+    ├── handlers/
+    │   └── commands.rs  Tauri command handlers
+    ├── core/
+    │   ├── file_server.rs  microapp:// protocol (app + platform assets, CSP)
+    │   ├── config.rs  MICROAPPS_DATA_DIR / platform data dir
+    │   └── store.rs   Data store directory initialization
+    └── services/
+        └── apps.rs   AppService: list/get/source_dir/get_app_url
 ```
 
 Data store layout:
@@ -117,7 +120,7 @@ local data, not source changes.
 
 - `lib.rs` registers the async `microapp://` protocol and manages `Config` and
   `AppService` state in `setup`.
-- All commands live in `commands.rs` and must be added to the
+- All commands live in `handlers/commands.rs` and must be added to the
   `generate_handler!` list in `handler()`.
 - Commands and `AppService` methods are `async`; file I/O uses `tokio::fs`.
   Convert `io::Error` to `String` only at the command boundary.
@@ -126,11 +129,11 @@ local data, not source changes.
 
 ### App source protocol and sandboxing
 
-- `source.rs` serves `/<app-id>/<rest>` from
+- `core/file_server.rs` serves `/<app-id>/<rest>` from
   `<data-dir>/apps/<app-id>/src`. It extracts the app id, validates it
   via `AppService::source_dir`, rewrites the URI to `/<rest>`, and delegates
   to `tower_http::services::ServeDir`.
-- `source.rs` also serves `/<platform-segment>/<rest>` from
+- `core/file_server.rs` also serves `/<platform-segment>/<rest>` from
   `resources/platform`. That route is shared by every app and holds
   runtime-owned assets such as `scripts/bridge.js`. Apps reference them with
   root-relative URLs; keep platform assets out of app `src/` directories.
@@ -160,7 +163,7 @@ local data, not source changes.
   banner.
 - `platform` holds runtime-owned assets shared by every app, such as
   `scripts/bridge.js` and `svg/default_banner.svg`. They are served by
-  `source.rs` under `/platform/`, so they never live alongside
+  `core/file_server.rs` under `/platform/`, so they never live alongside
   agent-generated app code. Keep the bridge in sync with the host bridge in
   `src/services/bridge.ts`. The default banner is used when an app has no
   `src/banner.svg`.
@@ -191,7 +194,7 @@ local data, not source changes.
 
 ## Adding a Tauri command
 
-1. Add an `async` handler in `src-tauri/src/commands.rs`.
+1. Add an `async` handler in `src-tauri/src/handlers/commands.rs`.
 2. Register it in the `generate_handler!` list in `handler()`.
 3. Put business logic in `AppService` (or another service), not in the command.
 4. Add a typed wrapper in `src/services/apps.ts` and call it with `await`.
@@ -199,7 +202,8 @@ local data, not source changes.
 
 ## Testing notes
 
-- Rust tests live in `src-tauri/src/source.rs` and create temporary data
+- Rust tests live in `src-tauri/src/core/file_server.rs` and
+  `src-tauri/src/services/apps.rs` and create temporary data
   directories under the system temp directory. Clean up temp dirs in each test.
 - Host UI testing is currently manual via `pnpm tauri dev`; there is no test
   runner to add tests to yet.

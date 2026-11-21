@@ -12,7 +12,7 @@ use tauri::{
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
-use crate::apps::AppService;
+use crate::services::apps::AppService;
 
 /// URI scheme used to serve app sources to sandboxed iframes.
 pub const SCHEME: &str = "microapp";
@@ -251,7 +251,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::config::Config;
+    use crate::core::config::Config;
 
     const APP_ID: &str = "microapp:00000000-0000-0000-0000-000000000001";
 

@@ -11,7 +11,7 @@ use tokio::fs;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
-use crate::{config::Config, source, store::APPS_DIRECTORY};
+use crate::core::{config::Config, file_server, store::APPS_DIRECTORY};
 
 /// File inside each app directory that describes the app.
 const METADATA_FILE: &str = "metadata.json";
@@ -344,18 +344,18 @@ impl AppService {
     /// URL of the app's card banner: its own `banner.svg` when present,
     /// otherwise the runtime-provided default.
     async fn banner_url(&self, id: &str) -> Option<String> {
-        let banner_path = self.source_dir(id).ok()?.join(source::BANNER_FILE);
+        let banner_path = self.source_dir(id).ok()?.join(file_server::BANNER_FILE);
 
         if is_file(&banner_path).await {
-            Some(source::build_banner_url(id))
+            Some(file_server::build_banner_url(id))
         } else {
-            Some(source::build_default_banner_url())
+            Some(file_server::build_default_banner_url())
         }
     }
 
     /// Resolves the URL of an app's source, verifying that it exists.
     pub async fn get_app_url(&self, id: &str) -> io::Result<String> {
-        let index_path = self.source_dir(id)?.join(source::INDEX_FILE);
+        let index_path = self.source_dir(id)?.join(file_server::INDEX_FILE);
 
         if !is_file(&index_path).await {
             return Err(io::Error::new(
@@ -367,7 +367,7 @@ impl AppService {
             ));
         }
 
-        Ok(source::build_source_url(id))
+        Ok(file_server::build_source_url(id))
     }
 
     /// Reads an app's metadata and resolves its card banner.
@@ -695,7 +695,10 @@ mod tests {
 
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         assert!(app_dir.join(SOURCE_DIRECTORY).join("index.html").is_file());
-        assert_eq!(app.banner_url, Some(source::build_default_banner_url()));
+        assert_eq!(
+            app.banner_url,
+            Some(file_server::build_default_banner_url())
+        );
 
         let metadata: serde_json::Value = serde_json::from_str(
             &std_fs::read_to_string(app_dir.join(METADATA_FILE)).expect("read metadata"),
@@ -728,13 +731,16 @@ mod tests {
 
         let app =
             tauri::async_runtime::block_on(service.create("No Banner", "")).expect("create app");
-        assert_eq!(app.banner_url, Some(source::build_default_banner_url()));
+        assert_eq!(
+            app.banner_url,
+            Some(file_server::build_default_banner_url())
+        );
 
         let banner_path = data_dir
             .join(APPS_DIRECTORY)
             .join(&app.id)
             .join(SOURCE_DIRECTORY)
-            .join(source::BANNER_FILE);
+            .join(file_server::BANNER_FILE);
         std_fs::write(&banner_path, "<svg></svg>").expect("write banner");
 
         let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
@@ -742,7 +748,7 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].banner_url,
-            Some(source::build_banner_url(&app.id))
+            Some(file_server::build_banner_url(&app.id))
         );
 
         std_fs::remove_file(&banner_path).expect("remove banner");
@@ -752,7 +758,7 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].banner_url,
-            Some(source::build_default_banner_url())
+            Some(file_server::build_default_banner_url())
         );
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
@@ -859,7 +865,7 @@ mod tests {
         assert_eq!(loaded.app.name, updated.name);
         assert_eq!(loaded.app.description, updated.description);
         assert!(loaded.app.last_viewed_at.is_some());
-        assert_eq!(loaded.source_url, source::build_source_url(&app.id));
+        assert_eq!(loaded.source_url, file_server::build_source_url(&app.id));
 
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         let metadata: serde_json::Value = serde_json::from_str(
@@ -905,7 +911,10 @@ mod tests {
         assert_eq!(loaded.app.id, app.id);
         assert_eq!(loaded.app.name, "Viewed App");
         assert_eq!(loaded.app.description, "Description");
-        assert_eq!(loaded.source_url, source::build_source_url(&loaded.app.id));
+        assert_eq!(
+            loaded.source_url,
+            file_server::build_source_url(&loaded.app.id)
+        );
 
         let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
             .expect("list apps");
