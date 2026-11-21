@@ -48,7 +48,8 @@ src/
 │   │   └── components/   AppCardMenu, CreateAppDialog, DeleteAppDialog
 │   └── AppPage/          Sandboxed app iframe
 └── services/
-    ├── apps.ts           Typed wrappers around Tauri commands
+    ├── apps.ts           Typed wrappers around app Tauri commands
+    ├── core.ts           Typed wrappers around runtime Tauri commands
     └── bridge.ts         Host side of the app postMessage bridge
 
 src-tauri/
@@ -59,9 +60,11 @@ src-tauri/
 └── src/
     ├── lib.rs        Builder, plugins, protocol registration, setup
     ├── handlers/
-    │   └── commands.rs  Tauri command handlers
+    │   ├── commands.rs  Tauri command handlers
+    │   └── mcp.rs    MCP tools exposing AppService
     ├── core/
     │   ├── file_server.rs  microapp:// protocol (app + platform assets, CSP)
+    │   ├── mcp_server.rs  In-process MCP streamable HTTP server
     │   ├── config.rs  MICROAPPS_DATA_DIR / platform data dir
     │   └── store.rs   Data store directory initialization
     └── services/
@@ -127,6 +130,33 @@ local data, not source changes.
 - `AppService::get_app_url` validates that the app's `index.html` exists and
   returns the protocol URL. `load_app` returns `LoadedApp { app, source_url }`.
 
+### In-process MCP server
+
+- `core/mcp_server.rs` starts a streamable HTTP MCP server on Tauri's async
+  runtime during `setup`, so MCP clients share the desktop app's process and
+  data store. It binds to `127.0.0.1:8765` by default; override the address with
+  `MICROAPPS_MCP_ADDR`. The endpoint is `/mcp`, for example
+  `http://127.0.0.1:8765/mcp`.
+- The server is loopback-only by default. Do not bind it to a public interface
+  or disable rmcp's DNS-rebinding host validation without being asked.
+- Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
+  `create_app`, `update_app` and `delete_app`. Add new lifecycle operations to
+  both `AppService` and `handlers/mcp.rs` so the surfaces stay in sync.
+  `AppService::load`, `get_app_url` and `source_dir` remain internal helpers.
+- The MCP handler holds an `AppHandle` and resolves services with
+  `try_state::<AppService>()`, matching command DI. Manage every service before
+  spawning the MCP server in `setup`.
+- `McpEndpoint` managed state publishes the actual bound URL, including a
+  custom `MICROAPPS_MCP_ADDR` or an OS-assigned port. The `get_mcp_endpoint`
+  command exposes it to the host UI, whose Connect popup reads it instead of
+  hardcoding the default address.
+- `App`, `LoadedApp` and `AppSortColumn` derive `JsonSchema` from rmcp's
+  `schemars` re-export so tool inputs and structured outputs are generated from
+  the service types. Use `rmcp::schemars` rather than adding a direct `schemars`
+  dependency, and keep those derives when changing the types.
+- Binding failures are logged and do not abort app startup, so a port conflict
+  only disables MCP.
+
 ### App source protocol and sandboxing
 
 - `core/file_server.rs` serves `/<app-id>/<rest>` from
@@ -178,7 +208,7 @@ local data, not source changes.
 - Keep TS types in `src/services/apps.ts` in sync with the Rust structs. Serde
   uses the Rust field names, so fields are snake_case (for example,
   `source_url`).
-- Tauri command wrappers in `src/services/apps.ts` should remain `async`/`await`.
+- Tauri command wrappers in `src/services/` should remain `async`/`await`.
 - Prefer `async`/`await` over `.then()`/`.catch()` chains in host UI code.
 - After creating or deleting an app, reload the app list from the backend
   rather than inserting or removing entries in local state.

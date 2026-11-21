@@ -11,6 +11,7 @@ import {
 import { formatLastViewed } from "../../utils/date_utils";
 import AppCardMenu from "./components/AppCardMenu";
 import AppToolbar from "./components/AppToolbar";
+import ConnectMcpPopover from "./components/ConnectMcpPopover";
 import CreateAppDialog from "./components/CreateAppDialog";
 import DeleteAppDialog from "./components/DeleteAppDialog";
 import "./ListPage.css";
@@ -24,6 +25,7 @@ function ListPage() {
   const [sortColumn, setSortColumn] = useState<AppSortColumn>("name");
   const [sortDescending, setSortDescending] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<App | null>(null);
   const [pendingDelete, setPendingDelete] = useState<App | null>(null);
 
@@ -95,10 +97,16 @@ function ListPage() {
     <main className="page">
       <header className="page-header">
         <h1>Your microapps</h1>
-        <Button variant="primary" onClick={() => setCreateOpen(true)}>
-          <PlusIcon />
-          New app
-        </Button>
+        <div className="page-header-actions">
+          <ConnectMcpPopover
+            open={connectOpen}
+            onOpenChange={setConnectOpen}
+          />
+          <Button variant="primary" onClick={() => setCreateOpen(true)}>
+            <PlusIcon />
+            New app
+          </Button>
+        </div>
       </header>
 
       <AppToolbar

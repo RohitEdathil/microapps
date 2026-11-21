@@ -6,6 +6,7 @@ use std::{
 };
 
 use log::warn;
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -23,7 +24,7 @@ const SOURCE_DIRECTORY: &str = "src";
 const APP_ID_PREFIX: &str = "microapp:";
 
 /// An installed micro app.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct App {
     /// Directory name of the app, for example `microapp:<uuid>`.
     pub id: String,
@@ -35,14 +36,16 @@ pub struct App {
 }
 
 /// An app together with the URL its source is served from.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct LoadedApp {
     pub app: App,
     pub source_url: String,
 }
 
 /// Columns the app list can be sorted by.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppSortColumn {
     #[default]

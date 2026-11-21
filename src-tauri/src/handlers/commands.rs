@@ -1,12 +1,20 @@
 use tauri::{Runtime, State, ipc::Invoke};
 
+use crate::core::mcp_server::McpEndpoint;
 use crate::services::apps::{App, AppService, AppSortColumn, LoadedApp};
 
 /// Builds the invoke handler for every Tauri command.
 ///
 /// New commands only need to be added to the `generate_handler!` list below.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![list_apps, load_app, create_app, update_app, delete_app]
+    tauri::generate_handler![
+        list_apps,
+        load_app,
+        create_app,
+        update_app,
+        delete_app,
+        get_mcp_endpoint
+    ]
 }
 
 /// Tauri command that exposes [`AppService::list`] to the host UI.
@@ -70,4 +78,13 @@ pub async fn load_app(app_id: String, service: State<'_, AppService>) -> Result<
         .load(&app_id)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Tauri command that returns the running MCP server's endpoint URL.
+///
+/// Returns `None` when the server is not listening, for example because its
+/// port was already in use at startup.
+#[tauri::command]
+pub async fn get_mcp_endpoint(endpoint: State<'_, McpEndpoint>) -> Result<Option<String>, String> {
+    Ok(endpoint.url())
 }

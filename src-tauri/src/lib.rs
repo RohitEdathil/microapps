@@ -30,6 +30,8 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn Error>> {
         .path()
         .resolve("resources/base_app", BaseDirectory::Resource)?;
     app.manage(AppService::new(&config, base_app_dir));
+    app.manage(core::mcp_server::McpEndpoint::default());
+    core::mcp_server::spawn(app.handle().clone());
     app.manage(config);
     Ok(())
 }
