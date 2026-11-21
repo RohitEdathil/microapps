@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import Button from "../../components/Button";
 import { loadApp, type LoadedApp } from "../../services/apps";
 import { AppBridge } from "../../services/bridge";
+import { useBindControlEvent } from "../../services/ui_events";
 import type { PageProps } from "../../router";
 import "./AppPage.css";
 
@@ -11,6 +12,7 @@ function AppPage({ appId }: PageProps) {
   const [loaded, setLoaded] = useState<LoadedApp | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [frameLoaded, setFrameLoaded] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
   const bridgeRef = useRef<AppBridge | null>(null);
 
   // Create the bridge before the iframe exists so an early
@@ -53,7 +55,16 @@ function AppPage({ appId }: PageProps) {
     return () => {
       cancelled = true;
     };
-  }, [appId]);
+  }, [appId, reloadToken]);
+
+  // Reload this app when the backend reports a change.
+  useBindControlEvent({
+    refreshApp: (changedAppId) => {
+      if (changedAppId === appId) {
+        setReloadToken((token) => token + 1);
+      }
+    },
+  });
 
   const attachFrame = useCallback((frame: HTMLIFrameElement | null) => {
     bridgeRef.current?.attach(frame);

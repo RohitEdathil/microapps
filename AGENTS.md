@@ -50,7 +50,8 @@ src/
 └── services/
     ├── apps.ts           Typed wrappers around app Tauri commands
     ├── core.ts           Typed wrappers around runtime Tauri commands
-    └── bridge.ts         Host side of the app postMessage bridge
+    ├── bridge.ts         Host side of the app postMessage bridge
+    └── ui_events.ts      UI control event hook
 
 src-tauri/
 ├── resources/        Bundled runtime resources
@@ -66,7 +67,8 @@ src-tauri/
     │   ├── file_server.rs  microapp:// protocol (app + platform assets, CSP)
     │   ├── mcp_server.rs  In-process MCP streamable HTTP server
     │   ├── config.rs  MICROAPPS_DATA_DIR / platform data dir
-    │   └── store.rs   Data store directory initialization
+    │   ├── store.rs   Data store directory initialization
+    │   └── ui_controller.rs  Host UI refresh events
     └── services/
         └── apps.rs   AppService: list/get/source_dir/get_app_url
 ```
@@ -99,6 +101,19 @@ local data, not source changes.
   props and parse/validate anything else themselves.
 - `router.ts` must stay a `.ts` file. It uses `createElement(Page, props)`
   rather than JSX.
+
+### Change notifications
+
+- `core/ui_controller.rs` provides `UiController`, which emits
+  `microapps:ui-control` events shaped as `{ type, payload: { appId? } }`.
+  `refresh_list_page()` reloads the app list and `refresh_app(app_id)` reloads
+  one app page.
+- Only the MCP tools call `UiController` after successful mutations. Tauri
+  commands are initiated by the host UI, which already refreshes itself. It is
+  managed state resolved with `try_state`, like `AppService`.
+- `src/services/ui_events.ts` exports `useBindControlEvent`, which binds
+  `refreshListPage` and `refreshApp(appId)` callbacks for a component's
+  lifetime. `ListPage` reloads its list; `AppPage` reloads the matching app.
 
 ### Host UI components
 
@@ -141,8 +156,9 @@ local data, not source changes.
   or disable rmcp's DNS-rebinding host validation without being asked.
 - Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
   `create_app`, `update_app` and `delete_app`. Add new lifecycle operations to
-  both `AppService` and `handlers/mcp.rs` so the surfaces stay in sync.
-  `AppService::load`, `get_app_url` and `source_dir` remain internal helpers.
+  both `AppService` and `handlers/mcp.rs` so the surfaces stay in sync, and
+  notify `UiController` so open windows refresh. `AppService::load`,
+  `get_app_url` and `source_dir` remain internal helpers.
 - The MCP handler holds an `AppHandle` and resolves services with
   `try_state::<AppService>()`, matching command DI. Manage every service before
   spawning the MCP server in `setup`.

@@ -6,7 +6,7 @@ use std::error::Error;
 
 use tauri::{Manager, Runtime, path::BaseDirectory};
 
-use core::config::Config;
+use core::{config::Config, ui_controller::UiController};
 use services::apps::AppService;
 
 pub fn run() {
@@ -30,6 +30,7 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn Error>> {
         .path()
         .resolve("resources/base_app", BaseDirectory::Resource)?;
     app.manage(AppService::new(&config, base_app_dir));
+    app.manage(UiController::new(app.handle().clone()));
     app.manage(core::mcp_server::McpEndpoint::default());
     core::mcp_server::spawn(app.handle().clone());
     app.manage(config);

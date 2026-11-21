@@ -9,6 +9,7 @@ import {
   type App,
   type AppSortColumn,
 } from "../../services/apps";
+import { useBindControlEvent } from "../../services/ui_events";
 import { formatLastViewed } from "../../utils/date_utils";
 import AppCardMenu from "./components/AppCardMenu";
 import AppToolbar from "./components/AppToolbar";
@@ -73,6 +74,9 @@ function ListPage() {
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
   }, []);
+
+  // MCP changes happen outside this window, so the backend asks for a refresh.
+  useBindControlEvent({ refreshListPage: reloadApps });
 
   const handleSaved = useCallback(() => {
     reloadApps();

@@ -7,7 +7,10 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::services::apps::{App, AppService, AppSortColumn};
+use crate::{
+    core::ui_controller::UiController,
+    services::apps::{App, AppService, AppSortColumn},
+};
 
 /// Arguments for [`MicroappsServer::list_apps`].
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -77,6 +80,13 @@ impl<R: Runtime> MicroappsServer<R> {
             .try_state::<AppService>()
             .ok_or_else(|| "AppService is not managed".to_owned())
     }
+
+    /// Resolves the managed UI controller for a tool call.
+    fn ui_controller(&self) -> Result<State<'_, UiController>, String> {
+        self.app
+            .try_state::<UiController>()
+            .ok_or_else(|| "UiController is not managed".to_owned())
+    }
 }
 
 #[tool_router]
@@ -106,11 +116,15 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<CreateAppParams>,
     ) -> Result<Json<App>, String> {
-        self.app_service()?
+        let app = self
+            .app_service()?
             .create(&params.name, &params.description)
             .await
-            .map(Json)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+
+        self.ui_controller()?.refresh_list_page();
+
+        Ok(Json(app))
     }
 
     /// Updates an app's name and description.
@@ -122,11 +136,17 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<UpdateAppParams>,
     ) -> Result<Json<App>, String> {
-        self.app_service()?
+        let app = self
+            .app_service()?
             .update(&params.app_id, &params.name, &params.description)
             .await
-            .map(Json)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+
+        let ui = self.ui_controller()?;
+        ui.refresh_list_page();
+        ui.refresh_app(&app.id);
+
+        Ok(Json(app))
     }
 
     /// Deletes an app and every file in its directory.
@@ -144,6 +164,10 @@ impl<R: Runtime> MicroappsServer<R> {
             .delete(&app_id)
             .await
             .map_err(|error| error.to_string())?;
+
+        let ui = self.ui_controller()?;
+        ui.refresh_list_page();
+        ui.refresh_app(&app_id);
 
         Ok(Json(DeletedApp {
             app_id,
