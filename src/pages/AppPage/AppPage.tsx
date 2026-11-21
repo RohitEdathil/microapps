@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { ChevronLeftIcon } from "../../icons";
+import Button from "../../components/Button";
 import { loadApp, type LoadedApp } from "../../services/apps";
 import { AppBridge } from "../../services/bridge";
 import type { PageProps } from "../../router";
@@ -64,9 +65,9 @@ function AppPage({ appId }: PageProps) {
         <div className="app-view-error-content">
           <h1>Couldn’t load this app</h1>
           <p>{error}</p>
-          <a className="app-view-link" href="#/list">
-            Back to apps
-          </a>
+          <Button onClick={() => void getCurrentWindow().close()}>
+            Close window
+          </Button>
         </div>
       </main>
     );
@@ -87,15 +88,6 @@ function AppPage({ appId }: PageProps) {
 
   return (
     <main className="app-view">
-      <header className="app-view-header">
-        <div className="app-view-title">
-          <a className="app-view-back" href="#/list" aria-label="Back to apps">
-            <ChevronLeftIcon />
-          </a>
-          <h1>{app.name}</h1>
-        </div>
-      </header>
-
       <div className="app-view-frame">
         {!frameLoaded && (
           <div className="app-view-frame-loading" aria-live="polite">

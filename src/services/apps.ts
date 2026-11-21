@@ -63,3 +63,12 @@ export async function deleteApp(appId: string): Promise<void> {
 export async function loadApp(appId: string): Promise<LoadedApp> {
   return await invoke<LoadedApp>("load_app", { appId });
 }
+
+/**
+ * Opens an app in its own window.
+ *
+ * Reuses the app's window and brings it forward when it is already open.
+ */
+export async function openAppWindow(appId: string): Promise<void> {
+  await invoke<void>("open_app_window", { appId });
+}

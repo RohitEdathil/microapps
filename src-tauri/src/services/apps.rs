@@ -298,8 +298,9 @@ impl AppService {
         fs::remove_dir_all(app_dir).await
     }
 
-    /// Loads an app, verifies its source and records the view.
-    pub async fn load(&self, id: &str) -> io::Result<LoadedApp> {
+    /// Loads an app and verifies its source. Records the view when
+    /// `record_view` is true.
+    pub async fn load(&self, id: &str, record_view: bool) -> io::Result<LoadedApp> {
         let app_dir = self.app_dir(id)?;
         let metadata_path = app_dir.join(METADATA_FILE);
 
@@ -319,12 +320,14 @@ impl AppService {
 
         let mut metadata = read_metadata(id, &metadata_path).await?;
 
-        if let Ok(timestamp) = now_millis() {
-            metadata.last_viewed_at = Some(timestamp);
-        }
+        if record_view {
+            if let Ok(timestamp) = now_millis() {
+                metadata.last_viewed_at = Some(timestamp);
+            }
 
-        if let Err(error) = write_metadata(&metadata_path, &metadata).await {
-            warn!("failed to record view for app `{id}`: {error}");
+            if let Err(error) = write_metadata(&metadata_path, &metadata).await {
+                warn!("failed to record view for app `{id}`: {error}");
+            }
         }
 
         Ok(LoadedApp {
@@ -863,7 +866,7 @@ mod tests {
         assert_eq!(updated.name, "New Name");
         assert_eq!(updated.description, "New description");
 
-        let loaded = tauri::async_runtime::block_on(service.load(&app.id)).expect("load app");
+        let loaded = tauri::async_runtime::block_on(service.load(&app.id, true)).expect("load app");
         assert_eq!(loaded.app.id, updated.id);
         assert_eq!(loaded.app.name, updated.name);
         assert_eq!(loaded.app.description, updated.description);
@@ -908,7 +911,7 @@ mod tests {
             .expect("create app");
         assert_eq!(app.last_viewed_at, None);
 
-        let loaded = tauri::async_runtime::block_on(service.load(&app.id)).expect("load app");
+        let loaded = tauri::async_runtime::block_on(service.load(&app.id, true)).expect("load app");
         let timestamp = loaded.app.last_viewed_at.expect("view timestamp is set");
         assert!(timestamp > 0, "view timestamp should be recorded");
         assert_eq!(loaded.app.id, app.id);
@@ -942,7 +945,7 @@ mod tests {
         assert_eq!(renamed.last_viewed_at, Some(timestamp));
 
         let missing = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
-        let error = tauri::async_runtime::block_on(service.load(&missing))
+        let error = tauri::async_runtime::block_on(service.load(&missing, true))
             .expect_err("loading a missing app should fail");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
 

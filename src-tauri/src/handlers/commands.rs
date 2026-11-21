@@ -1,6 +1,6 @@
-use tauri::{Runtime, State, ipc::Invoke};
+use tauri::{AppHandle, Runtime, State, ipc::Invoke};
 
-use crate::core::mcp_server::McpEndpoint;
+use crate::core::{mcp_server::McpEndpoint, windows};
 use crate::services::apps::{App, AppService, AppSortColumn, LoadedApp};
 
 /// Builds the invoke handler for every Tauri command.
@@ -10,6 +10,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         list_apps,
         load_app,
+        open_app_window,
         create_app,
         update_app,
         delete_app,
@@ -75,9 +76,24 @@ pub async fn delete_app(app_id: String, service: State<'_, AppService>) -> Resul
 #[tauri::command]
 pub async fn load_app(app_id: String, service: State<'_, AppService>) -> Result<LoadedApp, String> {
     service
-        .load(&app_id)
+        .load(&app_id, true)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Tauri command that opens one app in its own window.
+#[tauri::command]
+pub async fn open_app_window<R: Runtime>(
+    app_id: String,
+    app_handle: AppHandle<R>,
+    service: State<'_, AppService>,
+) -> Result<(), String> {
+    let loaded = service
+        .load(&app_id, false)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    windows::open(&app_handle, &loaded.app).map_err(|error| error.to_string())
 }
 
 /// Tauri command that returns the running MCP server's endpoint URL.

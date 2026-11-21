@@ -5,6 +5,7 @@ import { PlusIcon } from "../../icons";
 import { appRoute } from "../../router";
 import {
   listApps,
+  openAppWindow,
   type App,
   type AppSortColumn,
 } from "../../services/apps";
@@ -60,6 +61,17 @@ function ListPage() {
 
   const reloadApps = useCallback(() => {
     setReloadToken((token) => token + 1);
+  }, []);
+
+  // Apps open in their own windows, so refresh view times and metadata when
+  // the library window comes back to the foreground.
+  useEffect(() => {
+    const handleFocus = () => {
+      setReloadToken((token) => token + 1);
+    };
+
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
   }, []);
 
   const handleSaved = useCallback(() => {
@@ -138,7 +150,14 @@ function ListPage() {
           {apps.map((app) => (
             <li key={app.id}>
               <div className="app-card">
-                <a className="app-card-link" href={`#${appRoute(app.id)}`}>
+                <a
+                  className="app-card-link"
+                  href={`#${appRoute(app.id)}`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void openAppWindow(app.id);
+                  }}
+                >
                   <div className="app-card-banner" aria-hidden="true">
                     {app.banner_url !== null && (
                       <img
