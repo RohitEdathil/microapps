@@ -65,13 +65,20 @@ src-tauri/
     │   └── mcp.rs    MCP tools exposing AppService
     ├── core/
     │   ├── file_server.rs  microapp:// protocol (app + platform assets, CSP)
+    │   ├── fs.rs      Shared filesystem helpers
     │   ├── mcp_server.rs  In-process MCP streamable HTTP server
     │   ├── config.rs  MICROAPPS_DATA_DIR / platform data dir
     │   ├── store.rs   Data store directory initialization
     │   └── ui_controller.rs  Host UI refresh events
-    └── services/
-        └── apps.rs   AppService: list/get/source_dir/get_app_url
+    ├── services/
+    │   ├── apps.rs   AppService: list/get/source_dir/get_app_url
+    │   └── editor.rs EditorService: draft edit sessions for app source
 ```
+
+`core/fs.rs` holds the filesystem primitives the services share — `is_dir`,
+`is_file`, `copy_dir_all` and `replace_dir` (staged, rename-based directory
+swap). Add new generic file helpers there instead of duplicating them in a
+service.
 
 Data store layout:
 
@@ -82,6 +89,9 @@ Data store layout:
     ├── index.html
     ├── app.js
     └── styles.css
+
+<data-dir>/sessions/<app-id>/
+└── src/            copy of an open session's draft
 ```
 
 In development `.cargo/config.toml` sets `MICROAPPS_DATA_DIR=.microapps` (repo
@@ -145,6 +155,31 @@ local data, not source changes.
 - `AppService::get_app_url` validates that the app's `index.html` exists and
   returns the protocol URL. `load_app` returns `LoadedApp { app, source_url }`.
 
+### Draft editing sessions
+
+- `services/editor.rs` provides `EditorService`, which owns one draft session
+  per app. `start_session` copies the app's `src/` to
+  `<data-dir>/sessions/<app-id>/src/`; `read_file`, `write_file`, `create_dir`
+  and `list_dir` edit that copy; `save` replaces the app's `src/` with it;
+  `end_session` deletes it.
+- A session has no id of its own: it is identified by the app id, which is why
+  an app can never have two. `Session` carries `app_id` and `source_url`, and
+  the protocol serves drafts from `/editsession/<app-id>/<file>`, mirroring
+  `/platform/<file>` under `SESSION_SEGMENT`.
+- Editor paths are relative to the session's `src/`. `relative_path` rejects
+  absolute paths, `..`, `:`, `\` and control characters so an agent-supplied
+  path can never escape the session.
+- `save` copies the draft next to the app's `src/`, then swaps with two renames
+  and restores the previous directory if the swap fails. It leaves the session
+  open and does not touch `UiController`; the MCP tool refreshes the list and
+  the app.
+- Deleting an app deletes its session directory too, so a draft is never left
+  behind.
+- `EditorService` is stateless apart from the data directory, so `setup`
+  creates one and passes a clone to `AppService::new`. `AppService::delete`
+  uses it to discard the app's session, and `start_session` and `save` take
+  `&AppService` as a parameter instead of storing one.
+
 ### In-process MCP server
 
 - `core/mcp_server.rs` starts a streamable HTTP MCP server on Tauri's async
@@ -155,8 +190,10 @@ local data, not source changes.
 - The server is loopback-only by default. Do not bind it to a public interface
   or disable rmcp's DNS-rebinding host validation without being asked.
 - Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
-  `create_app`, `update_app` and `delete_app`. Add new lifecycle operations to
-  both `AppService` and `handlers/mcp.rs` so the surfaces stay in sync, and
+  `create_app`, `update_app` and `delete_app`, plus the draft session
+  lifecycle: `start_session`, `read_file`, `write_file`, `create_dir`,
+  `list_dir`, `save_session` and `end_session`. Add new lifecycle operations to
+  both the service and `handlers/mcp.rs` so the surfaces stay in sync, and
   notify `UiController` so open windows refresh. `AppService::load`,
   `get_app_url` and `source_dir` remain internal helpers.
 - The MCP handler holds an `AppHandle` and resolves services with

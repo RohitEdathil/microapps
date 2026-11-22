@@ -1,0 +1,636 @@
+//! Draft editing sessions for app source code.
+
+use std::{io, path::PathBuf};
+
+use log::warn;
+use rmcp::schemars;
+use serde::Serialize;
+use tokio::fs;
+
+use crate::{
+    core::{
+        config::Config,
+        file_server,
+        fs::{copy_dir_all, is_dir, replace_dir},
+        store::SESSIONS_DIRECTORY,
+    },
+    services::apps::{AppService, SOURCE_DIRECTORY, is_valid_app_id},
+};
+
+/// Largest file the editor reads into memory.
+const MAX_READ_BYTES: u64 = 1024 * 1024;
+
+/// An app edit in progress.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Session {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    pub app_id: String,
+    /// URL that serves the edited app.
+    pub source_url: String,
+}
+
+/// One entry returned by [`EditorService::list_dir`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct DirEntry {
+    /// Name of the entry, without any parent path.
+    pub name: String,
+    /// Whether the entry is a file or a directory.
+    pub kind: EntryKind,
+    /// Size in bytes, set for files only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// Kind of a directory entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    File,
+    Dir,
+}
+
+/// Service that owns draft editing sessions.
+///
+/// A session is identified by the app it edits, so an app never has two.
+#[derive(Clone)]
+pub struct EditorService {
+    sessions_dir: PathBuf,
+}
+
+impl EditorService {
+    /// Creates an editor backed by the configured data store.
+    pub fn new(config: &Config) -> Self {
+        Self {
+            sessions_dir: config.data_dir.join(SESSIONS_DIRECTORY),
+        }
+    }
+
+    /// Starts editing an app by copying its source into a new session.
+    pub async fn start_session(&self, apps: &AppService, app_id: &str) -> io::Result<Session> {
+        let source_dir = apps.source_dir(app_id)?;
+
+        if !is_dir(&source_dir).await {
+            warn!(
+                "app `{app_id}` has no source directory at `{}`",
+                source_dir.display()
+            );
+
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("app `{app_id}` not found"),
+            ));
+        }
+
+        let session_dir = self.session_dir(app_id)?;
+        let session_src_dir = self.session_source_dir(app_id)?;
+
+        if is_dir(&session_dir).await {
+            fs::remove_dir_all(&session_dir).await?;
+        }
+
+        fs::create_dir_all(&session_dir).await?;
+
+        if let Err(error) = copy_dir_all(&source_dir, &session_src_dir).await {
+            if let Err(cleanup_error) = fs::remove_dir_all(&session_dir).await {
+                warn!(
+                    "failed to clean up incomplete session `{}`: {cleanup_error}",
+                    session_dir.display()
+                );
+            }
+
+            return Err(error);
+        }
+
+        Ok(Session {
+            app_id: app_id.to_owned(),
+            source_url: file_server::build_session_url(app_id),
+        })
+    }
+
+    /// Reads a UTF-8 text file from an app's draft.
+    pub async fn read_file(&self, app_id: &str, path: &str) -> io::Result<String> {
+        let root = self.require_session(app_id).await?;
+        let target = root.join(relative_path(path)?);
+
+        let metadata = fs::metadata(&target).await?;
+
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("`{path}` is not a file"),
+            ));
+        }
+
+        if metadata.len() > MAX_READ_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("`{path}` is larger than the {MAX_READ_BYTES} byte read limit"),
+            ));
+        }
+
+        let contents = fs::read(&target).await?;
+
+        String::from_utf8(contents).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("`{path}` is not valid UTF-8"),
+            )
+        })
+    }
+
+    /// Writes a text file to an app's draft, creating parent directories.
+    pub async fn write_file(&self, app_id: &str, path: &str, contents: &str) -> io::Result<()> {
+        let root = self.require_session(app_id).await?;
+        let target = root.join(relative_path(path)?);
+
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).await?;
+        }
+
+        fs::write(&target, contents).await
+    }
+
+    /// Creates a directory in an app's draft.
+    pub async fn create_dir(&self, app_id: &str, path: &str) -> io::Result<()> {
+        let root = self.require_session(app_id).await?;
+
+        fs::create_dir_all(root.join(relative_path(path)?)).await
+    }
+
+    /// Lists one directory in an app's draft, without recursing.
+    ///
+    /// An empty path lists the session root; results are directories first,
+    /// then files, each group sorted by name.
+    pub async fn list_dir(&self, app_id: &str, path: &str) -> io::Result<Vec<DirEntry>> {
+        let root = self.require_session(app_id).await?;
+        let directory = if path.is_empty() {
+            root
+        } else {
+            root.join(relative_path(path)?)
+        };
+
+        let mut entries = Vec::new();
+        let mut reader = fs::read_dir(&directory).await?;
+
+        while let Some(entry) = reader.next_entry().await? {
+            let file_type = entry.file_type().await?;
+
+            let kind = if file_type.is_dir() {
+                EntryKind::Dir
+            } else if file_type.is_file() {
+                EntryKind::File
+            } else {
+                warn!(
+                    "skipping `{}`: unsupported file type in the draft for `{app_id}`",
+                    entry.path().display()
+                );
+                continue;
+            };
+
+            let size = match kind {
+                EntryKind::File => entry.metadata().await.ok().map(|metadata| metadata.len()),
+                EntryKind::Dir => None,
+            };
+
+            entries.push(DirEntry {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                kind,
+                size,
+            });
+        }
+
+        entries.sort_by(|a, b| {
+            let a_dir = a.kind == EntryKind::Dir;
+            let b_dir = b.kind == EntryKind::Dir;
+
+            b_dir.cmp(&a_dir).then_with(|| a.name.cmp(&b.name))
+        });
+
+        Ok(entries)
+    }
+
+    /// Publishes a draft by replacing the app's source with it.
+    pub async fn save(&self, apps: &AppService, app_id: &str) -> io::Result<Session> {
+        let draft_dir = self.session_source_dir(app_id)?;
+
+        if !is_dir(&draft_dir).await {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("app `{app_id}` is not being edited"),
+            ));
+        }
+
+        replace_dir(&draft_dir, &apps.source_dir(app_id)?).await?;
+
+        Ok(Session {
+            app_id: app_id.to_owned(),
+            source_url: file_server::build_session_url(app_id),
+        })
+    }
+
+    /// Ends a session and deletes its draft.
+    pub async fn end_session(&self, app_id: &str) -> io::Result<()> {
+        let session_dir = self.session_dir(app_id)?;
+
+        if !is_dir(&session_dir).await {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("app `{app_id}` is not being edited"),
+            ));
+        }
+
+        fs::remove_dir_all(session_dir).await
+    }
+
+    /// Deletes an app's draft session, if one is open.
+    ///
+    /// [`AppService::delete`] calls this so deleting an app leaves no copy
+    /// behind.
+    pub async fn discard_session(&self, app_id: &str) -> io::Result<()> {
+        let session_dir = self.session_dir(app_id)?;
+
+        match fs::remove_dir_all(&session_dir).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Directory that holds an app's draft source, for the protocol to serve.
+    ///
+    /// The id is validated but the directory is not checked.
+    pub fn session_source_dir(&self, app_id: &str) -> io::Result<PathBuf> {
+        Ok(self.session_dir(app_id)?.join(SOURCE_DIRECTORY))
+    }
+
+    /// Directory that holds one app's session.
+    fn session_dir(&self, app_id: &str) -> io::Result<PathBuf> {
+        if !is_valid_app_id(app_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid app id `{app_id}`"),
+            ));
+        }
+
+        Ok(self.sessions_dir.join(app_id))
+    }
+
+    /// Resolves an app's draft source, failing when the session is closed.
+    async fn require_session(&self, app_id: &str) -> io::Result<PathBuf> {
+        let root = self.session_source_dir(app_id)?;
+
+        if !is_dir(&root).await {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("app `{app_id}` is not being edited; call start_session first"),
+            ));
+        }
+
+        Ok(root)
+    }
+}
+
+/// Normalizes an agent-supplied path into a relative path inside a session.
+///
+/// Rejects absolute paths, `..` and characters that would break the protocol.
+fn relative_path(path: &str) -> io::Result<PathBuf> {
+    let invalid = |reason: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid path `{path}`: {reason}"),
+        )
+    };
+
+    if path.starts_with('/') {
+        return Err(invalid("path must be relative to the app root"));
+    }
+
+    let mut relative = PathBuf::new();
+
+    for segment in path.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+
+        if segment == ".." {
+            return Err(invalid("`..` is not allowed"));
+        }
+
+        if segment.contains(['\\', ':', '\0']) || segment.chars().any(char::is_control) {
+            return Err(invalid("path segment contains an unsupported character"));
+        }
+
+        relative.push(segment);
+    }
+
+    if relative.as_os_str().is_empty() {
+        return Err(invalid("path cannot be empty"));
+    }
+
+    Ok(relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs as std_fs,
+        path::{Path, PathBuf},
+    };
+
+    use super::*;
+    use crate::services::apps::APP_ID_PREFIX;
+    use uuid::Uuid;
+
+    fn temp_data_dir() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "microapps-editor-test-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ))
+    }
+
+    fn config(data_dir: &Path) -> Config {
+        Config {
+            data_dir: data_dir.to_path_buf(),
+        }
+    }
+
+    fn app_service(data_dir: &Path) -> AppService {
+        let config = config(data_dir);
+
+        AppService::new(
+            &config,
+            data_dir.join("base_app"),
+            EditorService::new(&config),
+        )
+    }
+
+    /// Creates an app directory with a source file and returns its id.
+    fn add_app(data_dir: &Path) -> String {
+        let app_id = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
+        let app_dir = data_dir.join("apps").join(&app_id);
+        let source_dir = app_dir.join(SOURCE_DIRECTORY);
+
+        std_fs::create_dir_all(&source_dir).expect("create source dir");
+        std_fs::write(app_dir.join("metadata.json"), r#"{"name":"Test App"}"#)
+            .expect("write metadata");
+        std_fs::write(source_dir.join("index.html"), "<h1>live</h1>").expect("write index");
+
+        app_id
+    }
+
+    fn read(path: &Path) -> String {
+        std_fs::read_to_string(path).expect("read file")
+    }
+
+    #[test]
+    fn starts_a_session_from_the_app_source() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        let session =
+            tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+                .expect("start session");
+
+        assert_eq!(session.app_id, app_id);
+        assert!(session.source_url.contains("/editsession/"));
+        assert!(session.source_url.ends_with("/index.html"));
+
+        let draft = data_dir
+            .join("sessions")
+            .join(&app_id)
+            .join(SOURCE_DIRECTORY)
+            .join("index.html");
+        assert_eq!(read(&draft), "<h1>live</h1>");
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn replaces_a_previous_session() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+        let apps = app_service(&data_dir);
+
+        let session = tauri::async_runtime::block_on(editor.start_session(&apps, &app_id))
+            .expect("start first session");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "draft.txt", "first"))
+            .expect("write draft");
+
+        let restarted = tauri::async_runtime::block_on(editor.start_session(&apps, &app_id))
+            .expect("start second session");
+
+        assert_eq!(restarted, session);
+        assert!(
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "draft.txt")).is_err(),
+            "a new session must not inherit the previous draft"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn round_trips_written_files() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+
+        tauri::async_runtime::block_on(editor.write_file(
+            &app_id,
+            "assets/scripts/app.js",
+            "console.log('hi');",
+        ))
+        .expect("write nested file");
+
+        let contents =
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "assets/scripts/app.js"))
+                .expect("read nested file");
+
+        assert_eq!(contents, "console.log('hi');");
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn creates_and_lists_directories() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+
+        tauri::async_runtime::block_on(editor.create_dir(&app_id, "assets/icons"))
+            .expect("create directory");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "assets/logo.svg", "<svg/>"))
+            .expect("write file");
+
+        let assets = tauri::async_runtime::block_on(editor.list_dir(&app_id, "assets"))
+            .expect("list assets");
+
+        assert_eq!(
+            assets
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["icons", "logo.svg"]
+        );
+        assert_eq!(assets[0].kind, EntryKind::Dir);
+        assert_eq!(assets[1].kind, EntryKind::File);
+        assert_eq!(assets[1].size, Some(6));
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn rejects_paths_outside_the_session() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+
+        for path in [
+            "../escape.txt",
+            "assets/../../escape.txt",
+            "/etc/passwd",
+            "C:escape.txt",
+            "assets\\escape.txt",
+            "",
+        ] {
+            assert!(
+                tauri::async_runtime::block_on(editor.write_file(&app_id, path, "no")).is_err(),
+                "`{path}` should be rejected"
+            );
+        }
+
+        assert!(
+            !data_dir
+                .join("sessions")
+                .join(&app_id)
+                .join("escape.txt")
+                .exists(),
+            "a rejected path must not write outside the draft"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn rejects_unknown_sessions() {
+        let data_dir = temp_data_dir();
+        std_fs::create_dir_all(&data_dir).expect("create temp data dir");
+        let unknown = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
+        let editor = EditorService::new(&config(&data_dir));
+
+        assert!(
+            tauri::async_runtime::block_on(editor.read_file(&unknown, "index.html")).is_err(),
+            "a session that was never started cannot be read"
+        );
+        assert!(editor.session_source_dir("not-an-app-id").is_err());
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn save_replaces_the_app_source() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+        let apps = app_service(&data_dir);
+        let app_source = data_dir.join("apps").join(&app_id).join(SOURCE_DIRECTORY);
+
+        tauri::async_runtime::block_on(editor.start_session(&apps, &app_id))
+            .expect("start session");
+
+        std_fs::write(app_source.join("stale.txt"), "stale").expect("write stale file");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "index.html", "<h1>saved</h1>"))
+            .expect("write draft");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "app.js", "// app"))
+            .expect("write draft file");
+
+        let saved =
+            tauri::async_runtime::block_on(editor.save(&apps, &app_id)).expect("save session");
+
+        assert_eq!(saved.app_id, app_id);
+        assert_eq!(read(&app_source.join("index.html")), "<h1>saved</h1>");
+        assert_eq!(read(&app_source.join("app.js")), "// app");
+        assert!(
+            !app_source.join("stale.txt").exists(),
+            "save must replace the whole source directory"
+        );
+
+        // The session stays open and keeps its draft.
+        assert_eq!(
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "index.html"))
+                .expect("read draft"),
+            "<h1>saved</h1>"
+        );
+
+        let leftovers = std_fs::read_dir(data_dir.join("apps").join(&app_id))
+            .expect("read app dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with('.'))
+            .collect::<Vec<_>>();
+        assert!(leftovers.is_empty(), "unexpected leftovers: {leftovers:?}");
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn ends_a_session_and_deletes_the_draft() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "draft.txt", "unsaved"))
+            .expect("write draft");
+
+        tauri::async_runtime::block_on(editor.end_session(&app_id)).expect("end session");
+
+        assert!(!data_dir.join("sessions").join(&app_id).exists());
+        assert!(
+            tauri::async_runtime::block_on(editor.end_session(&app_id)).is_err(),
+            "ending a closed session reports it is not open"
+        );
+        assert_eq!(
+            read(
+                &data_dir
+                    .join("apps")
+                    .join(&app_id)
+                    .join(SOURCE_DIRECTORY)
+                    .join("index.html")
+            ),
+            "<h1>live</h1>",
+            "an unsaved draft must not reach the app"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn deleting_an_app_removes_its_session() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+        let apps = app_service(&data_dir);
+
+        tauri::async_runtime::block_on(editor.start_session(&apps, &app_id))
+            .expect("start session");
+
+        tauri::async_runtime::block_on(apps.delete(&app_id)).expect("delete app");
+
+        assert!(!data_dir.join("sessions").join(&app_id).exists());
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+}

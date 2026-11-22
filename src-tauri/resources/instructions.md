@@ -118,6 +118,25 @@ Policy with every response.
   does not need to read or change it.
 - The app id is the directory name, formatted as `microapp:<uuid>`.
 
+## Editing an app
+
+Do not change an app's files while it is running. Start editing first, so the
+live app never renders a half-written file:
+
+1. `start_session` with the app id. Changes you make are held until you save.
+   The response includes a `source_url` that serves your working copy if you
+   want to preview it.
+2. `read_file`, `write_file`, `create_dir` and `list_dir` work on the app, using
+   the same app id. Paths are relative to the app root, where `index.html` is
+   the entry point, so `styles.css` means the stylesheet next to it. Paths that
+   are absolute, contain `..`, or use `:` or `\` are rejected.
+3. `save_session` publishes your changes to the running app. You can keep
+   editing and save again.
+4. `end_session` stops editing and discards anything you did not save.
+
+An app can be edited once at a time: starting again replaces any unsaved
+changes, so save before you restart.
+
 ## Checklist
 
 Before finishing, confirm:

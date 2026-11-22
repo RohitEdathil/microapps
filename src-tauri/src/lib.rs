@@ -7,7 +7,7 @@ use std::error::Error;
 use tauri::{Manager, Runtime, path::BaseDirectory};
 
 use core::{config::Config, ui_controller::UiController};
-use services::apps::AppService;
+use services::{apps::AppService, editor::EditorService};
 
 pub fn run() {
     tauri::Builder::default()
@@ -29,7 +29,18 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn Error>> {
     let base_app_dir = app
         .path()
         .resolve("resources/base_app", BaseDirectory::Resource)?;
-    app.manage(AppService::new(&config, base_app_dir));
+    app.path().resolve(
+        core::file_server::PLATFORM_RESOURCE_PATH,
+        BaseDirectory::Resource,
+    )?;
+    let editor_service = EditorService::new(&config);
+
+    app.manage(AppService::new(
+        &config,
+        base_app_dir,
+        editor_service.clone(),
+    ));
+    app.manage(editor_service);
     app.manage(UiController::new(app.handle().clone()));
     app.manage(core::mcp_server::McpEndpoint::default());
     core::mcp_server::spawn(app.handle().clone());

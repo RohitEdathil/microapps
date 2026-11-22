@@ -3,8 +3,11 @@ use std::{fs, io, path::Path};
 /// Directory under the data directory that contains one directory per app.
 pub const APPS_DIRECTORY: &str = "apps";
 
+/// Directory under the data directory that holds one draft per app.
+pub const SESSIONS_DIRECTORY: &str = "sessions";
+
 /// Sub directories that make up the data store.
-const SUB_DIRECTORIES: &[&str] = &[APPS_DIRECTORY];
+const SUB_DIRECTORIES: &[&str] = &[APPS_DIRECTORY, SESSIONS_DIRECTORY];
 
 /// Ensures every expected sub directory exists under `data_store_path`,
 /// creating any that are missing.

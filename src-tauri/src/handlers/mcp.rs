@@ -9,7 +9,10 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::{
     core::ui_controller::UiController,
-    services::apps::{App, AppService, AppSortColumn},
+    services::{
+        apps::{App, AppService, AppSortColumn},
+        editor::{DirEntry, EditorService, Session},
+    },
 };
 
 /// Arguments for [`MicroappsServer::list_apps`].
@@ -62,6 +65,80 @@ struct DeletedApp {
     deleted: bool,
 }
 
+/// Arguments for [`MicroappsServer::start_session`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct StartSessionParams {
+    /// Id of the app to edit, for example `microapp:<uuid>`.
+    app_id: String,
+}
+
+/// Arguments for [`MicroappsServer::read_file`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReadFileParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Path within the app, for example `styles.css` or `assets/logo.svg`.
+    path: String,
+}
+
+/// Arguments for [`MicroappsServer::write_file`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct WriteFileParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Path within the app, for example `styles.css` or `assets/logo.svg`.
+    path: String,
+    /// Full file contents. The file is replaced, not appended to.
+    contents: String,
+}
+
+/// Arguments for [`MicroappsServer::create_dir`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct CreateDirParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Directory within the app, for example `assets/icons`. Missing parents
+    /// are created.
+    path: String,
+}
+
+/// Arguments for [`MicroappsServer::list_dir`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ListDirParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Directory within the app. Defaults to the app root.
+    #[serde(default)]
+    path: String,
+}
+
+/// Result of [`MicroappsServer::read_file`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct FileContents {
+    path: String,
+    contents: String,
+}
+
+/// Result of [`MicroappsServer::write_file`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct WrittenFile {
+    path: String,
+    bytes: usize,
+}
+
+/// Result of [`MicroappsServer::create_dir`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct CreatedDir {
+    path: String,
+}
+
+/// Result of [`MicroappsServer::end_session`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct EndedSession {
+    app_id: String,
+    ended: bool,
+}
+
 /// MCP server that resolves services from Tauri-managed state.
 #[derive(Clone)]
 pub struct MicroappsServer<R: Runtime> {
@@ -79,6 +156,13 @@ impl<R: Runtime> MicroappsServer<R> {
         self.app
             .try_state::<AppService>()
             .ok_or_else(|| "AppService is not managed".to_owned())
+    }
+
+    /// Resolves the managed editor service for a tool call.
+    fn editor_service(&self) -> Result<State<'_, EditorService>, String> {
+        self.app
+            .try_state::<EditorService>()
+            .ok_or_else(|| "EditorService is not managed".to_owned())
     }
 
     /// Resolves the managed UI controller for a tool call.
@@ -174,6 +258,156 @@ impl<R: Runtime> MicroappsServer<R> {
             deleted: true,
         }))
     }
+
+    /// Begins editing an app.
+    #[tool(
+        description = "Begin editing an app. Changes are held until \
+                       `save_session`, so the running app is unaffected while \
+                       you work. Starting again replaces any unsaved changes.",
+        annotations(title = "Start editing")
+    )]
+    async fn start_session(
+        &self,
+        Parameters(params): Parameters<StartSessionParams>,
+    ) -> Result<Json<Session>, String> {
+        let apps = self.app_service()?;
+
+        self.editor_service()?
+            .start_session(&apps, &params.app_id)
+            .await
+            .map(Json)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Reads a text file from the app being edited.
+    #[tool(
+        description = "Read a UTF-8 text file from the app being edited. Paths \
+                       are relative to the app root, where `index.html` is the \
+                       entry point.",
+        annotations(title = "Read file", read_only_hint = true)
+    )]
+    async fn read_file(
+        &self,
+        Parameters(params): Parameters<ReadFileParams>,
+    ) -> Result<Json<FileContents>, String> {
+        let contents = self
+            .editor_service()?
+            .read_file(&params.app_id, &params.path)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        Ok(Json(FileContents {
+            path: params.path,
+            contents,
+        }))
+    }
+
+    /// Writes a text file to the app being edited.
+    #[tool(
+        description = "Write a UTF-8 text file to the app being edited, \
+                       replacing the whole file. Paths are relative to the app \
+                       root and missing parent directories are created.",
+        annotations(title = "Write file")
+    )]
+    async fn write_file(
+        &self,
+        Parameters(params): Parameters<WriteFileParams>,
+    ) -> Result<Json<WrittenFile>, String> {
+        self.editor_service()?
+            .write_file(&params.app_id, &params.path, &params.contents)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        Ok(Json(WrittenFile {
+            path: params.path,
+            bytes: params.contents.len(),
+        }))
+    }
+
+    /// Creates a directory in the app being edited.
+    #[tool(
+        description = "Create a directory in the app being edited. Paths are \
+                       relative to the app root and missing parents are \
+                       created.",
+        annotations(title = "Create directory")
+    )]
+    async fn create_dir(
+        &self,
+        Parameters(params): Parameters<CreateDirParams>,
+    ) -> Result<Json<CreatedDir>, String> {
+        self.editor_service()?
+            .create_dir(&params.app_id, &params.path)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        Ok(Json(CreatedDir { path: params.path }))
+    }
+
+    /// Lists one directory of the app being edited.
+    #[tool(
+        description = "List one directory of the app being edited, without \
+                       recursing. Paths are relative to the app root; omit the \
+                       path to list the app root.",
+        annotations(title = "List directory", read_only_hint = true)
+    )]
+    async fn list_dir(
+        &self,
+        Parameters(params): Parameters<ListDirParams>,
+    ) -> Result<Json<Vec<DirEntry>>, String> {
+        self.editor_service()?
+            .list_dir(&params.app_id, &params.path)
+            .await
+            .map(Json)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Publishes the changes made while editing.
+    #[tool(
+        description = "Publish your changes so the running app uses them. \
+                       Editing can continue after saving.",
+        annotations(title = "Save changes")
+    )]
+    async fn save_session(
+        &self,
+        Parameters(params): Parameters<AppIdParams>,
+    ) -> Result<Json<Session>, String> {
+        let apps = self.app_service()?;
+
+        let session = self
+            .editor_service()?
+            .save(&apps, &params.app_id)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        let ui = self.ui_controller()?;
+        ui.refresh_list_page();
+        ui.refresh_app(&session.app_id);
+
+        Ok(Json(session))
+    }
+
+    /// Stops editing an app.
+    #[tool(
+        description = "Stop editing and discard any changes that were not \
+                       saved.",
+        annotations(title = "Stop editing", destructive_hint = true)
+    )]
+    async fn end_session(
+        &self,
+        Parameters(params): Parameters<AppIdParams>,
+    ) -> Result<Json<EndedSession>, String> {
+        let app_id = params.app_id;
+
+        self.editor_service()?
+            .end_session(&app_id)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        Ok(Json(EndedSession {
+            app_id,
+            ended: true,
+        }))
+    }
 }
 
 #[tool_handler(
@@ -198,7 +432,19 @@ mod tests {
 
         assert_eq!(
             names,
-            ["create_app", "delete_app", "list_apps", "update_app",]
+            [
+                "create_app",
+                "create_dir",
+                "delete_app",
+                "end_session",
+                "list_apps",
+                "list_dir",
+                "read_file",
+                "save_session",
+                "start_session",
+                "update_app",
+                "write_file",
+            ]
         );
     }
 }

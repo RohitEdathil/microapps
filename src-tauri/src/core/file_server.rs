@@ -12,7 +12,10 @@ use tauri::{
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
-use crate::services::apps::AppService;
+use crate::services::{
+    apps::{APP_ID_PREFIX, AppService},
+    editor::EditorService,
+};
 
 /// URI scheme used to serve app sources to sandboxed iframes.
 pub const SCHEME: &str = "microapp";
@@ -26,11 +29,14 @@ pub const BANNER_FILE: &str = "banner.svg";
 /// First path segment reserved for runtime-provided assets shared by every app.
 pub const PLATFORM_SEGMENT: &str = "platform";
 
+/// First path segment reserved for draft sessions, followed by an app id.
+pub const SESSION_SEGMENT: &str = "editsession";
+
 /// Default card illustration served from the platform directory.
 pub const DEFAULT_BANNER_PATH: &str = "svg/default_banner.svg";
 
 /// Platform directory inside the bundled resources.
-const PLATFORM_RESOURCE_PATH: &str = "resources/platform";
+pub(crate) const PLATFORM_RESOURCE_PATH: &str = "resources/platform";
 
 /// URL of an app's `index.html`.
 pub fn build_source_url(app_id: &str) -> String {
@@ -40,6 +46,11 @@ pub fn build_source_url(app_id: &str) -> String {
 /// URL of an app's card banner.
 pub fn build_banner_url(app_id: &str) -> String {
     build_asset_url(app_id, BANNER_FILE)
+}
+
+/// URL of an app's draft `index.html`, under the `editsession` segment.
+pub fn build_session_url(app_id: &str) -> String {
+    format!("{}/{SESSION_SEGMENT}/{app_id}/{INDEX_FILE}", base_url())
 }
 
 /// URL of the runtime-provided default card banner.
@@ -68,11 +79,6 @@ fn base_url() -> &'static str {
 }
 
 /// Serves one request from the custom `microapp://` protocol.
-///
-/// App paths have the shape `/<app-id>/<file>`; an empty `<file>` serves the
-/// app's `index.html`. Paths starting with `/platform/` serve runtime-provided
-/// assets shared by every app. `ServeDir` handles path sanitization, MIME types
-/// and ranges.
 pub fn serve<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -81,40 +87,44 @@ pub fn serve<R: Runtime>(
     let app = ctx.app_handle().clone();
     let platform_dir = app
         .path()
-        .resolve(PLATFORM_RESOURCE_PATH, BaseDirectory::Resource);
+        .resolve(PLATFORM_RESOURCE_PATH, BaseDirectory::Resource)
+        .expect("failed to resolve the platform resources");
 
     tauri::async_runtime::spawn(async move {
-        let response = match (app.try_state::<AppService>(), platform_dir) {
-            (Some(service), Ok(platform_dir)) => {
-                serve_request(&service, &platform_dir, request).await
-            }
-            (None, _) => error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "app service is unavailable",
-            ),
-            (_, Err(error)) => {
-                log::warn!("failed to resolve the platform directory: {error}");
-                error_response(StatusCode::INTERNAL_SERVER_ERROR, "platform is unavailable")
-            }
-        };
+        let apps_service = app
+            .try_state::<AppService>()
+            .expect("AppService is not managed");
+        let editor_service = app
+            .try_state::<EditorService>()
+            .expect("EditorService is not managed");
+
+        let response = serve_request(&apps_service, &editor_service, &platform_dir, request).await;
 
         responder.respond(response);
     });
 }
 
 async fn serve_request(
-    service: &AppService,
+    apps_service: &AppService,
+    editor_service: &EditorService,
     platform_dir: &Path,
     mut request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
     let request_path = request.uri().path().to_owned();
 
     let (root, path) = match parse_request_path(&request_path) {
-        Some(RequestTarget::App { id, path }) => match service.source_dir(&id) {
+        Some(RequestTarget::App { id, path }) => match apps_service.source_dir(&id) {
             Ok(root) => (root, path),
             Err(error) => {
                 log::warn!("failed to serve source path `{request_path}`: {error}");
                 return error_response(StatusCode::NOT_FOUND, "source file not found");
+            }
+        },
+        Some(RequestTarget::Session { id, path }) => match editor_service.session_source_dir(&id) {
+            Ok(root) => (root, path),
+            Err(error) => {
+                log::warn!("failed to serve session path `{request_path}`: {error}");
+                return error_response(StatusCode::NOT_FOUND, "session not found");
             }
         },
         Some(RequestTarget::Platform { path }) => (platform_dir.to_path_buf(), path),
@@ -175,11 +185,13 @@ async fn serve_request(
 enum RequestTarget {
     /// A file inside one app's source directory.
     App { id: String, path: String },
+    /// A file inside one app's open draft session.
+    Session { id: String, path: String },
     /// A file inside the runtime's shared platform directory.
     Platform { path: String },
 }
 
-/// Parses a protocol path into the app or platform target it names.
+/// Parses a protocol path into the app, session or platform target it names.
 fn parse_request_path(path: &str) -> Option<RequestTarget> {
     let path = path.trim_start_matches('/');
     let (segment, rest) = path.split_once('/').unwrap_or((path, ""));
@@ -188,16 +200,33 @@ fn parse_request_path(path: &str) -> Option<RequestTarget> {
         return None;
     }
 
-    let path = format!("/{rest}");
-
     if segment == PLATFORM_SEGMENT {
-        Some(RequestTarget::Platform { path })
-    } else {
-        Some(RequestTarget::App {
-            id: segment.to_owned(),
-            path,
-        })
+        return Some(RequestTarget::Platform {
+            path: format!("/{rest}"),
+        });
     }
+
+    if segment == SESSION_SEGMENT {
+        let (id, path) = rest.split_once('/').unwrap_or((rest, ""));
+
+        if id.is_empty() {
+            return None;
+        }
+
+        return Some(RequestTarget::Session {
+            id: id.to_owned(),
+            path: format!("/{path}"),
+        });
+    }
+
+    if segment.starts_with(APP_ID_PREFIX) {
+        return Some(RequestTarget::App {
+            id: segment.to_owned(),
+            path: format!("/{rest}"),
+        });
+    }
+
+    None
 }
 
 fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
@@ -245,23 +274,36 @@ fn asset_source() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::path::PathBuf;
 
     use super::*;
-    use crate::core::config::Config;
+    use crate::{core::config::Config, services::editor::EditorService};
+    use uuid::Uuid;
 
     const APP_ID: &str = "microapp:00000000-0000-0000-0000-000000000001";
+    const SESSION_PATH: &str = "editsession/microapp:00000000-0000-0000-0000-000000000001";
 
     fn temp_data_dir() -> PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock before unix epoch")
-            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "microapps-test-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ))
+    }
 
-        std::env::temp_dir().join(format!("microapps-test-{}-{stamp}", std::process::id()))
+    fn config(data_dir: &Path) -> Config {
+        Config {
+            data_dir: data_dir.to_path_buf(),
+        }
+    }
+
+    fn services(data_dir: &Path) -> (AppService, EditorService) {
+        let config = config(data_dir);
+        let editor_service = EditorService::new(&config);
+        let apps_service =
+            AppService::new(&config, data_dir.join("base_app"), editor_service.clone());
+
+        (apps_service, editor_service)
     }
 
     fn request(path: &str) -> Request<Vec<u8>> {
@@ -269,6 +311,21 @@ mod tests {
             .uri(path)
             .body(Vec::new())
             .expect("valid request")
+    }
+
+    /// Serves one protocol path through both services.
+    fn serve(
+        apps_service: &AppService,
+        editor_service: &EditorService,
+        platform_dir: &Path,
+        path: &str,
+    ) -> Response<Vec<u8>> {
+        tauri::async_runtime::block_on(serve_request(
+            apps_service,
+            editor_service,
+            platform_dir,
+            request(path),
+        ))
     }
 
     #[test]
@@ -284,18 +341,14 @@ mod tests {
         std::fs::write(data_dir.join("apps").join("secret.txt"), b"secret").expect("write secret");
 
         let platform_dir = data_dir.join(PLATFORM_SEGMENT);
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            data_dir.join("base_app"),
-        );
+        let (apps_service, editor_service) = services(&data_dir);
 
-        let response = tauri::async_runtime::block_on(serve_request(
-            &service,
+        let response = serve(
+            &apps_service,
+            &editor_service,
             &platform_dir,
-            request(&format!("/{APP_ID}/index.html")),
-        ));
+            &format!("/{APP_ID}/index.html"),
+        );
 
         assert_eq!(response.body().as_slice(), b"<h1>hello</h1>");
         assert_eq!(
@@ -308,19 +361,108 @@ mod tests {
             "text/html"
         );
 
-        let index = tauri::async_runtime::block_on(serve_request(
-            &service,
+        let index = serve(
+            &apps_service,
+            &editor_service,
             &platform_dir,
-            request(&format!("/{APP_ID}")),
-        ));
+            &format!("/{APP_ID}"),
+        );
         assert_eq!(index.body().as_slice(), b"<h1>hello</h1>");
 
-        let escaped = tauri::async_runtime::block_on(serve_request(
-            &service,
+        let escaped = serve(
+            &apps_service,
+            &editor_service,
             &platform_dir,
-            request(&format!("/{APP_ID}/../../secret.txt")),
-        ));
+            &format!("/{APP_ID}/../../secret.txt"),
+        );
         assert_eq!(escaped.status(), StatusCode::NOT_FOUND);
+
+        std::fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn serves_open_session_sources() {
+        let data_dir = temp_data_dir();
+        let source_dir = data_dir.join("apps").join(APP_ID).join("src");
+        std::fs::create_dir_all(&source_dir).expect("create source dir");
+        std::fs::write(source_dir.join(INDEX_FILE), b"<h1>live</h1>").expect("write index");
+
+        let platform_dir = data_dir.join(PLATFORM_SEGMENT);
+        let (apps_service, editor_service) = services(&data_dir);
+
+        let session =
+            tauri::async_runtime::block_on(editor_service.start_session(&apps_service, APP_ID))
+                .expect("start session");
+        assert_eq!(session.app_id, APP_ID);
+
+        tauri::async_runtime::block_on(editor_service.write_file(
+            &session.app_id,
+            INDEX_FILE,
+            "<h1>draft</h1>",
+        ))
+        .expect("write draft index");
+
+        let index = serve(
+            &apps_service,
+            &editor_service,
+            &platform_dir,
+            &format!("/{SESSION_PATH}"),
+        );
+        assert_eq!(index.status(), StatusCode::OK);
+        assert_eq!(index.body().as_slice(), b"<h1>draft</h1>");
+
+        tauri::async_runtime::block_on(editor_service.write_file(
+            &session.app_id,
+            "notes.txt",
+            "draft",
+        ))
+        .expect("write draft file");
+
+        let notes = serve(
+            &apps_service,
+            &editor_service,
+            &platform_dir,
+            &format!("/{SESSION_PATH}/notes.txt"),
+        );
+        assert_eq!(notes.body().as_slice(), b"draft");
+
+        // The app's own source is untouched while the draft is served.
+        let source = serve(
+            &apps_service,
+            &editor_service,
+            &platform_dir,
+            &format!("/{APP_ID}/index.html"),
+        );
+        assert_eq!(source.body().as_slice(), b"<h1>live</h1>");
+
+        tauri::async_runtime::block_on(editor_service.end_session(&session.app_id))
+            .expect("end session");
+
+        let closed = serve(
+            &apps_service,
+            &editor_service,
+            &platform_dir,
+            &format!("/{SESSION_PATH}/index.html"),
+        );
+        assert_eq!(closed.status(), StatusCode::NOT_FOUND);
+
+        std::fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn rejects_unknown_sessions() {
+        let data_dir = temp_data_dir();
+        std::fs::create_dir_all(&data_dir).expect("create temp data dir");
+        let (apps_service, editor_service) = services(&data_dir);
+
+        let response = serve(
+            &apps_service,
+            &editor_service,
+            &data_dir.join(PLATFORM_SEGMENT),
+            &format!("/{SESSION_PATH}/index.html"),
+        );
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         std::fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
@@ -348,21 +490,43 @@ mod tests {
             app("/a%20b.txt")
         );
         assert_eq!(
+            parse_request_path(&format!("/{SESSION_PATH}/index.html")),
+            Some(RequestTarget::Session {
+                id: APP_ID.to_owned(),
+                path: "/index.html".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_request_path(&format!("/{SESSION_PATH}")),
+            Some(RequestTarget::Session {
+                id: APP_ID.to_owned(),
+                path: "/".to_owned(),
+            })
+        );
+        assert!(parse_request_path("/editsession").is_none());
+        assert!(parse_request_path("/editsession/").is_none());
+        assert_eq!(
             parse_request_path("/platform/scripts/bridge.js"),
             Some(RequestTarget::Platform {
                 path: "/scripts/bridge.js".to_owned(),
             })
         );
         assert!(parse_request_path("/").is_none());
+        assert!(parse_request_path("/unknown/index.html").is_none());
     }
 
     #[test]
-    fn builds_default_banner_url() {
+    fn builds_urls() {
         let url = build_default_banner_url();
-
         assert!(
             url.ends_with("/platform/svg/default_banner.svg"),
             "unexpected default banner URL: {url}"
+        );
+
+        let session_url = build_session_url(APP_ID);
+        assert!(
+            session_url.ends_with(&format!("/{SESSION_PATH}/{INDEX_FILE}")),
+            "unexpected session URL: {session_url}"
         );
     }
 
@@ -376,18 +540,14 @@ mod tests {
             .expect("create platform directory");
         std::fs::write(&bridge_path, b"// bridge").expect("write bridge");
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            data_dir.join("base_app"),
-        );
+        let (apps_service, editor_service) = services(&data_dir);
 
-        let response = tauri::async_runtime::block_on(serve_request(
-            &service,
+        let response = serve(
+            &apps_service,
+            &editor_service,
             &platform_dir,
-            request("/platform/scripts/bridge.js"),
-        ));
+            "/platform/scripts/bridge.js",
+        );
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.body().as_slice(), b"// bridge");
@@ -410,16 +570,9 @@ mod tests {
     #[test]
     fn rejects_missing_app_id() {
         let data_dir = temp_data_dir();
-        let response = tauri::async_runtime::block_on(serve_request(
-            &AppService::new(
-                &Config {
-                    data_dir: data_dir.clone(),
-                },
-                data_dir.join("base_app"),
-            ),
-            &data_dir.join(PLATFORM_SEGMENT),
-            request("/"),
-        ));
+        let (apps_service, editor_service) = services(&data_dir);
+
+        let response = serve(&apps_service, &editor_service, &data_dir, "/");
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }

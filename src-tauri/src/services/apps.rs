@@ -12,16 +12,24 @@ use tokio::fs;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
-use crate::core::{config::Config, file_server, store::APPS_DIRECTORY};
+use crate::{
+    core::{
+        config::Config,
+        file_server,
+        fs::{copy_dir_all, is_dir, is_file},
+        store::APPS_DIRECTORY,
+    },
+    services::editor::EditorService,
+};
 
 /// File inside each app directory that describes the app.
 const METADATA_FILE: &str = "metadata.json";
 
 /// Directory inside an app that holds the generated source code.
-const SOURCE_DIRECTORY: &str = "src";
+pub(crate) const SOURCE_DIRECTORY: &str = "src";
 
 /// Prefix on every generated app id, for example `microapp:<uuid>`.
-const APP_ID_PREFIX: &str = "microapp:";
+pub(crate) const APP_ID_PREFIX: &str = "microapp:";
 
 /// An installed micro app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -74,15 +82,17 @@ struct NewAppMetadata<'a> {
 pub struct AppService {
     apps_dir: PathBuf,
     base_app_dir: PathBuf,
+    editor: EditorService,
 }
 
 impl AppService {
     /// Creates an app service backed by the configured data store and base app
     /// template.
-    pub fn new(config: &Config, base_app_dir: impl Into<PathBuf>) -> Self {
+    pub fn new(config: &Config, base_app_dir: impl Into<PathBuf>, editor: EditorService) -> Self {
         Self {
             apps_dir: config.data_dir.join(APPS_DIRECTORY),
             base_app_dir: base_app_dir.into(),
+            editor,
         }
     }
 
@@ -284,7 +294,7 @@ impl AppService {
         })
     }
 
-    /// Deletes an app and every file in its directory.
+    /// Deletes an app, every file in its directory and any open draft.
     pub async fn delete(&self, id: &str) -> io::Result<()> {
         let app_dir = self.app_dir(id)?;
 
@@ -295,7 +305,13 @@ impl AppService {
             ));
         }
 
-        fs::remove_dir_all(app_dir).await
+        fs::remove_dir_all(app_dir).await?;
+
+        if let Err(error) = self.editor.discard_session(id).await {
+            warn!("failed to remove the draft session for app `{id}`: {error}");
+        }
+
+        Ok(())
     }
 
     /// Loads an app and verifies its source. Records the view when
@@ -416,12 +432,10 @@ impl AppService {
 
 /// App ids are directory names and URL path segments, formatted as
 /// `microapp:` followed by a canonical lowercase, hyphenated UUID.
-fn is_valid_app_id(id: &str) -> bool {
-    let Some(uuid) = id.strip_prefix(APP_ID_PREFIX) else {
-        return false;
-    };
-
-    Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid)
+pub(crate) fn is_valid_app_id(id: &str) -> bool {
+    id.strip_prefix(APP_ID_PREFIX).is_some_and(|uuid| {
+        Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid)
+    })
 }
 
 /// Normalizes text for search by stripping diacritics, lowercasing and
@@ -509,58 +523,6 @@ fn fold_text(text: &str) -> String {
         .collect()
 }
 
-/// Recursively copies the contents of `source` into `target`.
-///
-/// The whole tree is copied on one blocking thread rather than one
-/// `spawn_blocking` hop per entry, as `tokio::fs` would do.
-async fn copy_dir_all(source: &Path, target: &Path) -> io::Result<()> {
-    let source = source.to_path_buf();
-    let target = target.to_path_buf();
-
-    tokio::task::spawn_blocking(move || copy_dir_all_blocking(&source, &target))
-        .await
-        .map_err(io::Error::other)?
-}
-
-/// Blocking body of [`copy_dir_all`].
-fn copy_dir_all_blocking(source: &Path, target: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(target)?;
-
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let entry_path = entry.path();
-        let entry_target = target.join(entry.file_name());
-
-        if file_type.is_dir() {
-            copy_dir_all_blocking(&entry_path, &entry_target)?;
-        } else if file_type.is_file() {
-            std::fs::copy(&entry_path, &entry_target)?;
-        } else {
-            warn!(
-                "skipping `{}`: unsupported file type in base app",
-                entry_path.display()
-            );
-        }
-    }
-
-    Ok(())
-}
-
-async fn is_dir(path: &Path) -> bool {
-    fs::metadata(path)
-        .await
-        .map(|metadata| metadata.is_dir())
-        .unwrap_or(false)
-}
-
-async fn is_file(path: &Path) -> bool {
-    fs::metadata(path)
-        .await
-        .map(|metadata| metadata.is_file())
-        .unwrap_or(false)
-}
-
 /// Current wall-clock time as Unix milliseconds.
 fn now_millis() -> io::Result<u64> {
     let elapsed = SystemTime::now()
@@ -612,6 +574,18 @@ mod tests {
             std::process::id(),
             Uuid::new_v4()
         ))
+    }
+
+    fn app_service(data_dir: &Path) -> AppService {
+        let config = Config {
+            data_dir: data_dir.to_path_buf(),
+        };
+
+        AppService::new(
+            &config,
+            data_dir.join("base_app"),
+            EditorService::new(&config),
+        )
     }
 
     fn write_base_app(base_app_dir: &Path) {
@@ -684,12 +658,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let app = tauri::async_runtime::block_on(service.create("My First App", " Does things "))
             .expect("create app");
@@ -728,12 +697,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let app =
             tauri::async_runtime::block_on(service.create("No Banner", "")).expect("create app");
@@ -777,12 +741,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let cafe = tauri::async_runtime::block_on(service.create("Café Menu", "Coffee and cake"))
             .expect("create app");
@@ -845,12 +804,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let app = tauri::async_runtime::block_on(service.create("Old Name", "Old description"))
             .expect("create app");
@@ -900,12 +854,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let app = tauri::async_runtime::block_on(service.create("Viewed App", "Description"))
             .expect("create app");
@@ -959,12 +908,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let app =
             tauri::async_runtime::block_on(service.create("Delete Me", "")).expect("create app");
@@ -994,12 +938,7 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = AppService::new(
-            &Config {
-                data_dir: data_dir.clone(),
-            },
-            base_app_dir,
-        );
+        let service = app_service(&data_dir);
 
         let error = tauri::async_runtime::block_on(service.create("   ", "description"))
             .expect_err("empty name should be rejected");
