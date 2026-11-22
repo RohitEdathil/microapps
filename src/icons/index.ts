@@ -6,3 +6,4 @@ export { default as McpIcon } from "./McpIcon";
 export { default as MoreHorizontalIcon } from "./MoreHorizontalIcon";
 export { default as PlusIcon } from "./PlusIcon";
 export { default as SearchIcon } from "./SearchIcon";
+export { default as SaveIcon } from "./SaveIcon";

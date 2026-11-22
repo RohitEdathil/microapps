@@ -107,6 +107,16 @@ impl EditorService {
         })
     }
 
+    /// Returns the open session for an app.
+    pub async fn get_session(&self, app_id: &str) -> io::Result<Session> {
+        self.require_session(app_id).await?;
+
+        Ok(Session {
+            app_id: app_id.to_owned(),
+            source_url: file_server::build_session_url(app_id),
+        })
+    }
+
     /// Reads a UTF-8 text file from an app's draft.
     pub async fn read_file(&self, app_id: &str, path: &str) -> io::Result<String> {
         let root = self.require_session(app_id).await?;

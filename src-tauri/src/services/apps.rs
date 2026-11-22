@@ -369,7 +369,17 @@ impl AppService {
         let banner_path = self.source_dir(id).ok()?.join(file_server::BANNER_FILE);
 
         if is_file(&banner_path).await {
-            Some(file_server::build_banner_url(id))
+            // Version the URL by modification time so a replaced banner is not
+            // served from the webview's image cache.
+            let version = fs::metadata(&banner_path)
+                .await
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default();
+
+            Some(format!("{}?v={version}", file_server::build_banner_url(id)))
         } else {
             Some(file_server::build_default_banner_url())
         }
@@ -716,10 +726,9 @@ mod tests {
         let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
             .expect("list apps");
         assert_eq!(listed.len(), 1);
-        assert_eq!(
-            listed[0].banner_url,
-            Some(file_server::build_banner_url(&app.id))
-        );
+        let banner_url = listed[0].banner_url.as_deref().expect("banner url");
+        assert!(banner_url.starts_with(&file_server::build_banner_url(&app.id)));
+        assert!(banner_url.contains("?v="));
 
         std_fs::remove_file(&banner_path).expect("remove banner");
 

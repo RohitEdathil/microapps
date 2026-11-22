@@ -11,6 +11,12 @@
   flex: 0 0 auto;
 }
 
+.button-compact {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+
 .button-primary,
 .button-danger {
   border-color: transparent;

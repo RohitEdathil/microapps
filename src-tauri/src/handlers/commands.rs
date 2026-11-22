@@ -1,7 +1,10 @@
 use tauri::{AppHandle, Runtime, State, ipc::Invoke};
 
-use crate::core::{mcp_server::McpEndpoint, windows};
-use crate::services::apps::{App, AppService, AppSortColumn, LoadedApp};
+use crate::core::{mcp_server::McpEndpoint, ui_controller::UiController, windows};
+use crate::services::{
+    apps::{App, AppService, AppSortColumn, LoadedApp},
+    editor::{EditorService, Session},
+};
 
 /// Builds the invoke handler for every Tauri command.
 ///
@@ -11,6 +14,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         list_apps,
         load_app,
         open_app_window,
+        load_session,
+        save_session,
         create_app,
         update_app,
         delete_app,
@@ -93,7 +98,48 @@ pub async fn open_app_window<R: Runtime>(
         .await
         .map_err(|error| error.to_string())?;
 
-    windows::open(&app_handle, &loaded.app).map_err(|error| error.to_string())
+    windows::open_app(&app_handle, &loaded.app).map_err(|error| error.to_string())
+}
+
+/// Tauri command that returns the open edit session for an app.
+#[tauri::command]
+pub async fn load_session(
+    app_id: String,
+    apps: State<'_, AppService>,
+    editor: State<'_, EditorService>,
+) -> Result<LoadedApp, String> {
+    let session = editor
+        .get_session(&app_id)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    let loaded = apps
+        .load(&app_id, false)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    Ok(LoadedApp {
+        app: loaded.app,
+        source_url: session.source_url,
+    })
+}
+
+/// Tauri command that publishes the open edit session for an app.
+#[tauri::command]
+pub async fn save_session(
+    app_id: String,
+    apps: State<'_, AppService>,
+    editor: State<'_, EditorService>,
+    ui: State<'_, UiController>,
+) -> Result<Session, String> {
+    let session = editor
+        .save(&apps, &app_id)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    ui.refresh_list_page();
+
+    Ok(session)
 }
 
 /// Tauri command that returns the running MCP server's endpoint URL.

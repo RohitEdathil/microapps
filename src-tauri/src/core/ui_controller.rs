@@ -31,13 +31,18 @@ pub enum UiControlEventType {
     RefreshListPage,
     /// Reload one app and its page.
     RefreshApp,
+    /// Reload the editing window for one app.
+    RefreshSession,
+    /// Report that an edit session was saved.
+    SessionSaved,
 }
 
 /// Data attached to a UI control event.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiControlPayload {
-    /// App to refresh, set for [`UiControlEventType::RefreshApp`].
+    /// App the event applies to, set for every event except
+    /// [`UiControlEventType::RefreshListPage`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
 }
@@ -68,6 +73,16 @@ impl UiController {
     /// Asks every open window to reload one app and its page.
     pub fn refresh_app(&self, app_id: &str) {
         self.send(UiControlEventType::RefreshApp, Some(app_id.to_owned()));
+    }
+
+    /// Asks every open window to reload one app's edit session.
+    pub fn refresh_session(&self, app_id: &str) {
+        self.send(UiControlEventType::RefreshSession, Some(app_id.to_owned()));
+    }
+
+    /// Tells open windows that an edit session was saved.
+    pub fn session_saved(&self, app_id: &str) {
+        self.send(UiControlEventType::SessionSaved, Some(app_id.to_owned()));
     }
 
     fn send(&self, event_type: UiControlEventType, app_id: Option<String>) {
@@ -106,6 +121,28 @@ mod tests {
             })
             .expect("serialize refreshApp"),
             json!({ "type": "refreshApp", "payload": { "appId": "microapp:example" } })
+        );
+
+        assert_eq!(
+            serde_json::to_value(UiControlEvent {
+                event_type: UiControlEventType::RefreshSession,
+                payload: UiControlPayload {
+                    app_id: Some("microapp:example".to_owned()),
+                },
+            })
+            .expect("serialize refreshSession"),
+            json!({ "type": "refreshSession", "payload": { "appId": "microapp:example" } })
+        );
+
+        assert_eq!(
+            serde_json::to_value(UiControlEvent {
+                event_type: UiControlEventType::SessionSaved,
+                payload: UiControlPayload {
+                    app_id: Some("microapp:example".to_owned()),
+                },
+            })
+            .expect("serialize sessionSaved"),
+            json!({ "type": "sessionSaved", "payload": { "appId": "microapp:example" } })
         );
     }
 }

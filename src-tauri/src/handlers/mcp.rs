@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::{
-    core::ui_controller::UiController,
+    core::{ui_controller::UiController, windows},
     services::{
         apps::{App, AppService, AppSortColumn},
         editor::{DirEntry, EditorService, Session},
@@ -272,11 +272,20 @@ impl<R: Runtime> MicroappsServer<R> {
     ) -> Result<Json<Session>, String> {
         let apps = self.app_service()?;
 
-        self.editor_service()?
+        let session = self
+            .editor_service()?
             .start_session(&apps, &params.app_id)
             .await
-            .map(Json)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+
+        let loaded = apps
+            .load(&session.app_id, false)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        windows::open_session(&self.app, &loaded.app).map_err(|error| error.to_string())?;
+
+        Ok(Json(session))
     }
 
     /// Reads a text file from the app being edited.
@@ -317,6 +326,8 @@ impl<R: Runtime> MicroappsServer<R> {
             .write_file(&params.app_id, &params.path, &params.contents)
             .await
             .map_err(|error| error.to_string())?;
+
+        self.ui_controller()?.refresh_session(&params.app_id);
 
         Ok(Json(WrittenFile {
             path: params.path,
@@ -372,6 +383,7 @@ impl<R: Runtime> MicroappsServer<R> {
         Parameters(params): Parameters<AppIdParams>,
     ) -> Result<Json<Session>, String> {
         let apps = self.app_service()?;
+        let ui = self.ui_controller()?;
 
         let session = self
             .editor_service()?
@@ -379,9 +391,9 @@ impl<R: Runtime> MicroappsServer<R> {
             .await
             .map_err(|error| error.to_string())?;
 
-        let ui = self.ui_controller()?;
         ui.refresh_list_page();
         ui.refresh_app(&session.app_id);
+        ui.session_saved(&session.app_id);
 
         Ok(Json(session))
     }

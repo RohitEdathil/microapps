@@ -2,6 +2,7 @@ import { createElement, useEffect, useState, type ComponentType } from "react";
 
 import AppPage from "./pages/AppPage";
 import ListPage from "./pages/ListPage";
+import SessionPage from "./pages/SessionPage";
 
 /**
  * Routing is hash-based, so Tauri's static asset serving never needs
@@ -20,6 +21,7 @@ export type PageProps = Record<string, string>;
 const routes: Record<string, ComponentType<PageProps>> = {
   "/list": ListPage,
   "/app": AppPage,
+  "/session": SessionPage,
 };
 
 const DEFAULT_ROUTE = "/list";

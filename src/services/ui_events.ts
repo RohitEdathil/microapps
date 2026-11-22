@@ -7,12 +7,16 @@ export const UI_CONTROL_EVENT = "microapps:ui-control";
 /** Shape of every UI control event. */
 export type UiControlEvent =
   | { type: "refreshListPage"; payload: Record<string, never> }
-  | { type: "refreshApp"; payload: { appId: string } };
+  | { type: "refreshApp"; payload: { appId: string } }
+  | { type: "refreshSession"; payload: { appId: string } }
+  | { type: "sessionSaved"; payload: { appId: string } };
 
 /** Handlers bound to UI control events. */
 export interface UiControlHandlers {
   refreshListPage?: () => void;
   refreshApp?: (appId: string) => void;
+  refreshSession?: (appId: string) => void;
+  sessionSaved?: (appId: string) => void;
 }
 
 /**
@@ -34,10 +38,19 @@ export function useBindControlEvent(handlers: UiControlHandlers) {
     void listen<UiControlEvent>(UI_CONTROL_EVENT, (event) => {
       const { type, payload } = event.payload;
 
-      if (type === "refreshListPage") {
-        latest.current.refreshListPage?.();
-      } else {
-        latest.current.refreshApp?.(payload.appId);
+      switch (type) {
+        case "refreshListPage":
+          latest.current.refreshListPage?.();
+          break;
+        case "refreshApp":
+          latest.current.refreshApp?.(payload.appId);
+          break;
+        case "refreshSession":
+          latest.current.refreshSession?.(payload.appId);
+          break;
+        case "sessionSaved":
+          latest.current.sessionSaved?.(payload.appId);
+          break;
       }
     }).then((stop) => {
       if (disposed) {
