@@ -1,5 +1,6 @@
 //! Windows that host a single app.
 
+use log::warn;
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 use crate::services::apps::App;
@@ -32,10 +33,26 @@ pub fn open_app<R: Runtime>(app_handle: &AppHandle<R>, app: &App) -> tauri::Resu
 pub fn open_session<R: Runtime>(app_handle: &AppHandle<R>, app: &App) -> tauri::Result<()> {
     open_window(
         app_handle,
-        format!("{SESSION_WINDOW_LABEL_PREFIX}{}", app.id),
+        session_window_label(&app.id),
         format!("index.html#/session?appId={}", app.id),
         format!("{} — Editing", app.name),
     )
+}
+
+/// Closes the edit window for `app_id`, if it is open.
+pub fn close_session<R: Runtime>(app_handle: &AppHandle<R>, app_id: &str) {
+    let Some(window) = app_handle.get_webview_window(&session_window_label(app_id)) else {
+        return;
+    };
+
+    if let Err(error) = window.close() {
+        warn!("failed to close the edit window for `{app_id}`: {error}");
+    }
+}
+
+/// Label of the edit window for `app_id`.
+fn session_window_label(app_id: &str) -> String {
+    format!("{SESSION_WINDOW_LABEL_PREFIX}{app_id}")
 }
 
 /// Opens a window, or focuses the existing window with `label`.

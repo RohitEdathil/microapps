@@ -511,6 +511,8 @@ impl<R: Runtime> MicroappsServer<R> {
             .await
             .map_err(|error| error.to_string())?;
 
+        windows::close_session(&self.app, &app_id);
+
         Ok(Json(EndedSession {
             app_id,
             ended: true,
