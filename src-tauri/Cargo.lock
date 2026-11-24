@@ -2158,6 +2158,7 @@ dependencies = [
  "http-body-util",
  "hyper-util",
  "log",
+ "regex",
  "rmcp",
  "serde",
  "serde_json",

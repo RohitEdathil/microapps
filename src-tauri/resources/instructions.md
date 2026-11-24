@@ -126,13 +126,15 @@ live app never renders a half-written file:
 1. `start_session` with the app id. Changes you make are held until you save.
    The response includes a `source_url` that serves your working copy if you
    want to preview it.
-2. `read_file`, `write_file`, `edit_file`, `create_dir` and `list_dir` work on
-   the app, using the same app id. Paths are relative to the app root, where
-   `index.html` is the entry point, so `styles.css` means the stylesheet next
-   to it. Paths that are absolute, contain `..`, or use `:` or `\` are
+2. `read_file`, `write_file`, `edit_file`, `grep`, `create_dir` and `list_dir`
+   work on the app, using the same app id. Paths are relative to the app root,
+   where `index.html` is the entry point, so `styles.css` means the stylesheet
+   next to it. Paths that are absolute, contain `..`, or use `:` or `\` are
    rejected. `read_file` takes an optional line `offset` and `limit`, and
    `edit_file` replaces an exact string (set `replace_all` for every
    occurrence), so prefer it over rewriting a whole file with `write_file`.
+   `grep` searches file contents by regex and reports path, line and column;
+   pass `paths` to narrow it to files or directories.
 3. `save_session` publishes your changes to the running app. You can keep
    editing and save again.
 4. `end_session` stops editing and discards anything you did not save.

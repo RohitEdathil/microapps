@@ -160,8 +160,8 @@ local data, not source changes.
 - `services/editor.rs` provides `EditorService`, which owns one draft session
   per app. `start_session` copies the app's `src/` to
   `<data-dir>/sessions/<app-id>/src/`; `read_file`, `write_file`, `edit_file`,
-  `create_dir` and `list_dir` edit that copy; `save` replaces the app's `src/`
-  with it; `end_session` deletes it.
+  `grep`, `create_dir` and `list_dir` edit that copy; `save` replaces the
+  app's `src/` with it; `end_session` deletes it.
 - A session has no id of its own: it is identified by the app id, which is why
   an app can never have two. `Session` carries `app_id` and `source_url`, and
   the protocol serves drafts from `/editsession/<app-id>/<file>`, mirroring
@@ -191,7 +191,7 @@ local data, not source changes.
   or disable rmcp's DNS-rebinding host validation without being asked.
 - Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
   `create_app`, `update_app` and `delete_app`, plus the draft session
-  lifecycle: `start_session`, `read_file`, `edit_file`, `write_file`,
+  lifecycle: `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
   `create_dir`, `list_dir`, `save_session` and `end_session`. Add new lifecycle
   operations to both the service and `handlers/mcp.rs` so the surfaces stay in
   sync, and notify `UiController` so open windows refresh. `AppService::load`,

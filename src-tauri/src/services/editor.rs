@@ -1,8 +1,13 @@
 //! Draft editing sessions for app source code.
 
-use std::{io, path::PathBuf};
+use std::{
+    collections::HashSet,
+    io,
+    path::{Path, PathBuf},
+};
 
 use log::warn;
+use regex::RegexBuilder;
 use rmcp::schemars;
 use serde::Serialize;
 use tokio::{
@@ -47,6 +52,30 @@ pub struct DirEntry {
 pub enum EntryKind {
     File,
     Dir,
+}
+
+/// Most matches [`EditorService::grep`] returns before truncating.
+const MAX_GREP_MATCHES: usize = 200;
+
+/// One line match returned by [`EditorService::grep`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct GrepMatch {
+    /// Path relative to the app root.
+    pub path: String,
+    /// One-based line number.
+    pub line: usize,
+    /// One-based character column of the match.
+    pub column: usize,
+    /// Full text of the matching line.
+    pub text: String,
+}
+
+/// Matches returned by [`EditorService::grep`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct GrepResult {
+    pub matches: Vec<GrepMatch>,
+    /// Whether more matches existed beyond [`MAX_GREP_MATCHES`].
+    pub truncated: bool,
 }
 
 /// Service that owns draft editing sessions.
@@ -277,6 +306,107 @@ impl EditorService {
         Ok(entries)
     }
 
+    /// Searches files in an app's draft for a regex, returning line matches.
+    ///
+    /// Empty `paths` searches the whole app. A lowercase pattern is matched
+    /// case-insensitively; any uppercase makes it case-sensitive.
+    pub async fn grep(
+        &self,
+        app_id: &str,
+        paths: &[String],
+        pattern: &str,
+    ) -> io::Result<GrepResult> {
+        if pattern.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "`pattern` cannot be empty",
+            ));
+        }
+
+        let regex = RegexBuilder::new(pattern)
+            .case_insensitive(!pattern.chars().any(char::is_uppercase))
+            .build()
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("invalid pattern: {error}"),
+                )
+            })?;
+
+        let root = self.require_session(app_id).await?;
+        let requested = if paths.is_empty() {
+            vec![String::new()]
+        } else {
+            paths.to_vec()
+        };
+
+        let mut files = Vec::new();
+        let mut seen = HashSet::new();
+
+        for path in &requested {
+            let target = if path.is_empty() {
+                root.clone()
+            } else {
+                root.join(relative_path(path)?)
+            };
+
+            match fs::symlink_metadata(&target).await {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("`{path}` was not found"),
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+
+            self.collect_files(&target, &mut files, &mut seen).await?;
+        }
+
+        files.sort();
+
+        let mut matches = Vec::new();
+        let mut truncated = false;
+
+        'files: for file in files {
+            let Ok(contents) = fs::read(&file).await else {
+                continue;
+            };
+            let Ok(contents) = String::from_utf8(contents) else {
+                continue;
+            };
+
+            if contents.contains('\0') {
+                continue;
+            }
+
+            let path = file
+                .strip_prefix(&root)
+                .unwrap_or(&file)
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            for (index, line) in contents.lines().enumerate() {
+                for found in regex.find_iter(line) {
+                    if matches.len() == MAX_GREP_MATCHES {
+                        truncated = true;
+                        break 'files;
+                    }
+
+                    matches.push(GrepMatch {
+                        path: path.clone(),
+                        line: index + 1,
+                        column: line[..found.start()].chars().count() + 1,
+                        text: line.to_owned(),
+                    });
+                }
+            }
+        }
+
+        Ok(GrepResult { matches, truncated })
+    }
+
     /// Publishes a draft by replacing the app's source with it.
     pub async fn save(&self, apps: &AppService, app_id: &str) -> io::Result<Session> {
         let draft_dir = self.session_source_dir(app_id)?;
@@ -344,6 +474,38 @@ impl EditorService {
         }
 
         Ok(target)
+    }
+
+    /// Collects regular files under `target`, skipping symlinks.
+    async fn collect_files(
+        &self,
+        target: &Path,
+        files: &mut Vec<PathBuf>,
+        seen: &mut HashSet<PathBuf>,
+    ) -> io::Result<()> {
+        let mut pending = vec![target.to_path_buf()];
+
+        while let Some(path) = pending.pop() {
+            let metadata = fs::symlink_metadata(&path).await?;
+
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+
+            if metadata.is_file() {
+                if seen.insert(path.clone()) {
+                    files.push(path);
+                }
+            } else if metadata.is_dir() {
+                let mut reader = fs::read_dir(&path).await?;
+
+                while let Some(entry) = reader.next_entry().await? {
+                    pending.push(entry.path());
+                }
+            }
+        }
+
+        Ok(())
     }
 
     /// Directory that holds one app's session.
@@ -660,6 +822,98 @@ mod tests {
                 .expect("read file"),
             "const a;\nconst b;\n"
         );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn greps_across_paths() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+        tauri::async_runtime::block_on(editor.write_file(
+            &app_id,
+            "app.js",
+            "const alpha = 1;\nlet Beta = 2;\n",
+        ))
+        .expect("write script");
+        tauri::async_runtime::block_on(editor.write_file(
+            &app_id,
+            "styles/site.css",
+            ".App { color: red; }\n",
+        ))
+        .expect("write stylesheet");
+
+        let all = tauri::async_runtime::block_on(editor.grep(&app_id, &[], "alpha|App"))
+            .expect("grep every file");
+        assert_eq!(
+            all.matches,
+            [
+                GrepMatch {
+                    path: "app.js".into(),
+                    line: 1,
+                    column: 7,
+                    text: "const alpha = 1;".into(),
+                },
+                GrepMatch {
+                    path: "styles/site.css".into(),
+                    line: 1,
+                    column: 2,
+                    text: ".App { color: red; }".into(),
+                },
+            ]
+        );
+        assert!(!all.truncated);
+
+        // A lowercase pattern is case-insensitive; uppercase makes it sensitive.
+        let smart = tauri::async_runtime::block_on(editor.grep(&app_id, &[], "beta"))
+            .expect("grep lowercase");
+        assert_eq!(smart.matches.len(), 1);
+
+        let sensitive = tauri::async_runtime::block_on(editor.grep(&app_id, &[], "BETA"))
+            .expect("grep uppercase");
+        assert!(sensitive.matches.is_empty());
+
+        // Paths narrow the search.
+        let css =
+            tauri::async_runtime::block_on(editor.grep(&app_id, &["styles".to_owned()], "App"))
+                .expect("grep one directory");
+        assert_eq!(css.matches.len(), 1);
+        assert_eq!(css.matches[0].path, "styles/site.css");
+
+        // Missing paths and invalid patterns are rejected.
+        assert!(
+            tauri::async_runtime::block_on(editor.grep(&app_id, &["missing".to_owned()], "x"))
+                .is_err(),
+            "a missing path must not be searched"
+        );
+        assert!(
+            tauri::async_runtime::block_on(editor.grep(&app_id, &[], "(")).is_err(),
+            "an invalid pattern is rejected"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn caps_grep_results() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+        let lines = vec!["hit"; MAX_GREP_MATCHES + 5].join("\n");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "many.txt", &lines))
+            .expect("write file");
+
+        let result = tauri::async_runtime::block_on(editor.grep(&app_id, &[], "hit"))
+            .expect("grep many matches");
+        assert_eq!(result.matches.len(), MAX_GREP_MATCHES);
+        assert!(result.truncated);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }

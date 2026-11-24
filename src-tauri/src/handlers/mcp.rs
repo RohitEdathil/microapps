@@ -11,7 +11,7 @@ use crate::{
     core::{ui_controller::UiController, windows},
     services::{
         apps::{App, AppService, AppSortColumn},
-        editor::{DirEntry, EditorService, Session},
+        editor::{DirEntry, EditorService, GrepResult, Session},
     },
 };
 
@@ -132,6 +132,19 @@ struct ListDirParams {
     /// Directory within the app. Defaults to the app root.
     #[serde(default)]
     path: String,
+}
+
+/// Arguments for [`MicroappsServer::grep`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct GrepParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Files or directories to search, relative to the app root. Directories
+    /// are searched recursively. Empty searches the whole app.
+    #[serde(default)]
+    paths: Vec<String>,
+    /// Regular expression matched against each line.
+    pattern: String,
 }
 
 /// Result of [`MicroappsServer::read_file`].
@@ -341,6 +354,27 @@ impl<R: Runtime> MicroappsServer<R> {
         }))
     }
 
+    /// Searches app files for a regular expression.
+    #[tool(
+        description = "Search the app being edited for a regular expression, \
+                       returning matching lines with path, line and column. \
+                       `paths` may name files or directories (searched \
+                       recursively); an empty list searches the whole app. \
+                       Lowercase patterns match case-insensitively. Results are \
+                       capped at 200 matches.",
+        annotations(title = "Search files", read_only_hint = true)
+    )]
+    async fn grep(
+        &self,
+        Parameters(params): Parameters<GrepParams>,
+    ) -> Result<Json<GrepResult>, String> {
+        self.editor_service()?
+            .grep(&params.app_id, &params.paths, &params.pattern)
+            .await
+            .map(Json)
+            .map_err(|error| error.to_string())
+    }
+
     /// Replaces a string in a file being edited.
     #[tool(
         description = "Replace an exact string in a UTF-8 text file of the app \
@@ -512,6 +546,7 @@ mod tests {
                 "delete_app",
                 "edit_file",
                 "end_session",
+                "grep",
                 "list_apps",
                 "list_dir",
                 "read_file",
