@@ -79,6 +79,28 @@ struct ReadFileParams {
     app_id: String,
     /// Path within the app, for example `styles.css` or `assets/logo.svg`.
     path: String,
+    /// Zero-based line to start reading from. Defaults to the first line.
+    #[serde(default)]
+    offset: usize,
+    /// Maximum number of lines to return. Omit to read to the end of the file.
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// Arguments for [`MicroappsServer::edit_file`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct EditFileParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Path within the app, for example `styles.css` or `assets/logo.svg`.
+    path: String,
+    /// Exact text to replace.
+    old_string: String,
+    /// Replacement text.
+    new_string: String,
+    /// Replace every occurrence instead of requiring a single match.
+    #[serde(default)]
+    replace_all: bool,
 }
 
 /// Arguments for [`MicroappsServer::write_file`].
@@ -122,6 +144,13 @@ struct FileContents {
 /// Result of [`MicroappsServer::write_file`].
 #[derive(Debug, Serialize, JsonSchema)]
 struct WrittenFile {
+    path: String,
+    bytes: usize,
+}
+
+/// Result of [`MicroappsServer::edit_file`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct EditedFile {
     path: String,
     bytes: usize,
 }
@@ -292,7 +321,8 @@ impl<R: Runtime> MicroappsServer<R> {
     #[tool(
         description = "Read a UTF-8 text file from the app being edited. Paths \
                        are relative to the app root, where `index.html` is the \
-                       entry point.",
+                       entry point. Use `offset` and `limit` (line-based) to \
+                       page through a large file.",
         annotations(title = "Read file", read_only_hint = true)
     )]
     async fn read_file(
@@ -301,13 +331,45 @@ impl<R: Runtime> MicroappsServer<R> {
     ) -> Result<Json<FileContents>, String> {
         let contents = self
             .editor_service()?
-            .read_file(&params.app_id, &params.path)
+            .read_file(&params.app_id, &params.path, params.offset, params.limit)
             .await
             .map_err(|error| error.to_string())?;
 
         Ok(Json(FileContents {
             path: params.path,
             contents,
+        }))
+    }
+
+    /// Replaces a string in a file being edited.
+    #[tool(
+        description = "Replace an exact string in a UTF-8 text file of the app \
+                       being edited. `old_string` must occur exactly once unless \
+                       `replace_all` is set. Prefer this over rewriting the whole \
+                       file with `write_file`.",
+        annotations(title = "Edit file")
+    )]
+    async fn edit_file(
+        &self,
+        Parameters(params): Parameters<EditFileParams>,
+    ) -> Result<Json<EditedFile>, String> {
+        let bytes = self
+            .editor_service()?
+            .edit_file(
+                &params.app_id,
+                &params.path,
+                &params.old_string,
+                &params.new_string,
+                params.replace_all,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+
+        self.ui_controller()?.refresh_session(&params.app_id);
+
+        Ok(Json(EditedFile {
+            path: params.path,
+            bytes,
         }))
     }
 
@@ -448,6 +510,7 @@ mod tests {
                 "create_app",
                 "create_dir",
                 "delete_app",
+                "edit_file",
                 "end_session",
                 "list_apps",
                 "list_dir",

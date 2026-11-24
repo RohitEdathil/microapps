@@ -5,7 +5,10 @@ use std::{io, path::PathBuf};
 use log::warn;
 use rmcp::schemars;
 use serde::Serialize;
-use tokio::fs;
+use tokio::{
+    fs,
+    io::{AsyncBufReadExt, BufReader},
+};
 
 use crate::{
     core::{
@@ -16,9 +19,6 @@ use crate::{
     },
     services::apps::{AppService, SOURCE_DIRECTORY, is_valid_app_id},
 };
-
-/// Largest file the editor reads into memory.
-const MAX_READ_BYTES: u64 = 1024 * 1024;
 
 /// An app edit in progress.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -117,35 +117,93 @@ impl EditorService {
         })
     }
 
-    /// Reads a UTF-8 text file from an app's draft.
-    pub async fn read_file(&self, app_id: &str, path: &str) -> io::Result<String> {
-        let root = self.require_session(app_id).await?;
-        let target = root.join(relative_path(path)?);
+    /// Reads `limit` lines starting at zero-based `offset`; `None` reads to EOF.
+    pub async fn read_file(
+        &self,
+        app_id: &str,
+        path: &str,
+        offset: usize,
+        limit: Option<usize>,
+    ) -> io::Result<String> {
+        let target = self.resolve_file(app_id, path).await?;
 
-        let metadata = fs::metadata(&target).await?;
+        if offset == 0 && limit.is_none() {
+            return String::from_utf8(fs::read(&target).await?).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("`{path}` is not valid UTF-8"),
+                )
+            });
+        }
 
-        if !metadata.is_file() {
+        let mut lines = BufReader::new(fs::File::open(target).await?).lines();
+
+        for _ in 0..offset {
+            if lines.next_line().await?.is_none() {
+                return Ok(String::new());
+            }
+        }
+
+        let max = limit.unwrap_or(usize::MAX);
+        let mut selected = Vec::new();
+
+        while selected.len() < max {
+            match lines.next_line().await? {
+                Some(line) => selected.push(line),
+                None => break,
+            }
+        }
+
+        Ok(selected.join("\n"))
+    }
+
+    /// Replaces `old_string`, returning the new file size.
+    ///
+    /// Without `replace_all` the string must occur exactly once.
+    pub async fn edit_file(
+        &self,
+        app_id: &str,
+        path: &str,
+        old_string: &str,
+        new_string: &str,
+        replace_all: bool,
+    ) -> io::Result<usize> {
+        if old_string.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("`{path}` is not a file"),
+                "`old_string` cannot be empty",
             ));
         }
 
-        if metadata.len() > MAX_READ_BYTES {
+        let contents = self.read_file(app_id, path, 0, None).await?;
+        let matches = contents.matches(old_string).count();
+
+        if matches == 0 {
             return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("`{path}` is larger than the {MAX_READ_BYTES} byte read limit"),
+                io::ErrorKind::InvalidInput,
+                format!("`old_string` was not found in `{path}`"),
             ));
         }
 
-        let contents = fs::read(&target).await?;
+        if !replace_all && matches > 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "`old_string` matches {matches} times in `{path}`; include more surrounding \
+                     context so it matches exactly once, or set `replace_all`"
+                ),
+            ));
+        }
 
-        String::from_utf8(contents).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("`{path}` is not valid UTF-8"),
-            )
-        })
+        let updated = if replace_all {
+            contents.replace(old_string, new_string)
+        } else {
+            contents.replacen(old_string, new_string, 1)
+        };
+
+        self.write_file(app_id, path, &updated).await?;
+
+        Ok(updated.len())
     }
 
     /// Writes a text file to an app's draft, creating parent directories.
@@ -271,6 +329,21 @@ impl EditorService {
     /// The id is validated but the directory is not checked.
     pub fn session_source_dir(&self, app_id: &str) -> io::Result<PathBuf> {
         Ok(self.session_dir(app_id)?.join(SOURCE_DIRECTORY))
+    }
+
+    /// Resolves a path to an existing file inside an app's draft.
+    async fn resolve_file(&self, app_id: &str, path: &str) -> io::Result<PathBuf> {
+        let root = self.require_session(app_id).await?;
+        let target = root.join(relative_path(path)?);
+
+        if !fs::metadata(&target).await?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("`{path}` is not a file"),
+            ));
+        }
+
+        Ok(target)
     }
 
     /// Directory that holds one app's session.
@@ -434,7 +507,8 @@ mod tests {
 
         assert_eq!(restarted, session);
         assert!(
-            tauri::async_runtime::block_on(editor.read_file(&app_id, "draft.txt")).is_err(),
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "draft.txt", 0, None))
+                .is_err(),
             "a new session must not inherit the previous draft"
         );
 
@@ -457,11 +531,135 @@ mod tests {
         ))
         .expect("write nested file");
 
-        let contents =
-            tauri::async_runtime::block_on(editor.read_file(&app_id, "assets/scripts/app.js"))
-                .expect("read nested file");
+        let contents = tauri::async_runtime::block_on(editor.read_file(
+            &app_id,
+            "assets/scripts/app.js",
+            0,
+            None,
+        ))
+        .expect("read nested file");
 
         assert_eq!(contents, "console.log('hi');");
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn reads_a_range_of_lines() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+        tauri::async_runtime::block_on(editor.write_file(
+            &app_id,
+            "lines.txt",
+            "one\ntwo\nthree\n",
+        ))
+        .expect("write file");
+
+        let all = tauri::async_runtime::block_on(editor.read_file(&app_id, "lines.txt", 0, None))
+            .expect("read whole file");
+        assert_eq!(all, "one\ntwo\nthree\n");
+
+        let page =
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "lines.txt", 1, Some(1)))
+                .expect("read one line");
+        assert_eq!(page, "two");
+
+        let tail = tauri::async_runtime::block_on(editor.read_file(&app_id, "lines.txt", 2, None))
+            .expect("read tail");
+        assert_eq!(tail, "three");
+
+        let past_end =
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "lines.txt", 10, None))
+                .expect("read past end");
+        assert_eq!(past_end, "");
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn edits_one_occurrence_of_a_string() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+        tauri::async_runtime::block_on(editor.write_file(
+            &app_id,
+            "app.js",
+            "const a = 1;\nconst b = 2;\n",
+        ))
+        .expect("write file");
+
+        tauri::async_runtime::block_on(editor.edit_file(
+            &app_id,
+            "app.js",
+            "const b = 2;",
+            "const b = 3;",
+            false,
+        ))
+        .expect("edit file");
+
+        assert_eq!(
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "app.js", 0, None))
+                .expect("read file"),
+            "const a = 1;\nconst b = 3;\n"
+        );
+
+        // A string that is absent or ambiguous is rejected.
+        assert!(
+            tauri::async_runtime::block_on(
+                editor.edit_file(&app_id, "app.js", "missing", "no", false)
+            )
+            .is_err(),
+            "an absent string must not edit the file"
+        );
+        assert!(
+            tauri::async_runtime::block_on(
+                editor.edit_file(&app_id, "app.js", "const", "let", false)
+            )
+            .is_err(),
+            "an ambiguous string must not edit the file"
+        );
+        assert!(
+            tauri::async_runtime::block_on(editor.edit_file(&app_id, "app.js", "", "no", false))
+                .is_err(),
+            "an empty string is rejected"
+        );
+
+        assert_eq!(
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "app.js", 0, None))
+                .expect("read file"),
+            "const a = 1;\nconst b = 3;\n",
+            "rejected edits must leave the file unchanged"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn replaces_all_occurrences_when_requested() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let editor = EditorService::new(&config(&data_dir));
+
+        tauri::async_runtime::block_on(editor.start_session(&app_service(&data_dir), &app_id))
+            .expect("start session");
+        tauri::async_runtime::block_on(editor.write_file(&app_id, "app.js", "let a;\nlet b;\n"))
+            .expect("write file");
+
+        tauri::async_runtime::block_on(editor.edit_file(&app_id, "app.js", "let", "const", true))
+            .expect("edit all");
+
+        assert_eq!(
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "app.js", 0, None))
+                .expect("read file"),
+            "const a;\nconst b;\n"
+        );
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
@@ -540,7 +738,8 @@ mod tests {
         let editor = EditorService::new(&config(&data_dir));
 
         assert!(
-            tauri::async_runtime::block_on(editor.read_file(&unknown, "index.html")).is_err(),
+            tauri::async_runtime::block_on(editor.read_file(&unknown, "index.html", 0, None))
+                .is_err(),
             "a session that was never started cannot be read"
         );
         assert!(editor.session_source_dir("not-an-app-id").is_err());
@@ -578,7 +777,7 @@ mod tests {
 
         // The session stays open and keeps its draft.
         assert_eq!(
-            tauri::async_runtime::block_on(editor.read_file(&app_id, "index.html"))
+            tauri::async_runtime::block_on(editor.read_file(&app_id, "index.html", 0, None))
                 .expect("read draft"),
             "<h1>saved</h1>"
         );
