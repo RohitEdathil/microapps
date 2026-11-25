@@ -1,15 +1,13 @@
 //! Refresh requests sent from the backend to the host UI.
-//!
-//! MCP tools call [`UiController`] after changing data, so every open window
-//! can refresh without polling. Tauri commands are initiated by the host UI,
-//! which already refreshes itself.
+
+use std::sync::Arc;
 
 use log::warn;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 
 /// Sink that delivers an event to every open window.
-type EventEmitter = Box<dyn Fn(UiControlEvent) + Send + Sync>;
+type EventEmitter = Arc<dyn Fn(UiControlEvent) + Send + Sync>;
 
 /// Event emitted to the host UI when something needs to be refreshed.
 pub const UI_CONTROL_EVENT: &str = "microapps:ui-control";
@@ -41,27 +39,26 @@ pub enum UiControlEventType {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiControlPayload {
-    /// App the event applies to, set for every event except
-    /// [`UiControlEventType::RefreshListPage`].
+    /// App an event applies to; unset for [`UiControlEventType::RefreshListPage`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
 }
 
-/// Emits refresh requests to the host UI.
+/// Emits refresh requests; the default controller is a no-op.
+#[derive(Clone, Default)]
 pub struct UiController {
-    emit: EventEmitter,
+    emit: Option<EventEmitter>,
 }
 
 impl UiController {
-    /// Creates a controller that broadcasts events through the supplied app
-    /// handle.
+    /// Creates a controller that emits through `app`.
     pub fn new<R: Runtime>(app: AppHandle<R>) -> Self {
         Self {
-            emit: Box::new(move |event| {
+            emit: Some(Arc::new(move |event| {
                 if let Err(error) = app.emit(UI_CONTROL_EVENT, event) {
                     warn!("failed to emit UI control event: {error}");
                 }
-            }),
+            })),
         }
     }
 
@@ -86,12 +83,14 @@ impl UiController {
     }
 
     fn send(&self, event_type: UiControlEventType, app_id: Option<String>) {
-        let event = UiControlEvent {
-            event_type,
-            payload: UiControlPayload { app_id },
+        let Some(emit) = &self.emit else {
+            return;
         };
 
-        (self.emit)(event);
+        emit(UiControlEvent {
+            event_type,
+            payload: UiControlPayload { app_id },
+        });
     }
 }
 
@@ -100,6 +99,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn refresh_without_a_sink_is_a_no_op() {
+        UiController::default().refresh_list_page();
+    }
 
     #[test]
     fn serializes_the_event_shape() {

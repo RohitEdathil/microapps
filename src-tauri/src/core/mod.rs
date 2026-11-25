@@ -1,4 +1,4 @@
-pub mod config;
+pub mod context;
 pub mod file_server;
 pub mod fs;
 pub mod mcp_server;

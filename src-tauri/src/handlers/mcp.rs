@@ -5,21 +5,20 @@ use rmcp::{
     tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::{
-    core::{ui_controller::UiController, windows},
+    core::{context::Context, windows},
     services::{
-        apps::{App, AppService, AppSortColumn},
-        editor::{DirEntry, EditorService, GrepResult, Session},
+        apps::{self, App, AppSortColumn},
+        editor::{self, DirEntry, GrepResult, Session},
     },
 };
 
 /// Arguments for [`MicroappsServer::list_apps`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ListAppsParams {
-    /// Text matched against app names and descriptions. Every
-    /// whitespace-separated term must occur. Empty matches every app.
+    /// Terms matched against app names and descriptions; empty matches all.
     #[serde(default)]
     query: String,
     /// Column to sort by: `name` or `last-viewed`.
@@ -119,8 +118,7 @@ struct WriteFileParams {
 struct CreateDirParams {
     /// Id of the app being edited, for example `microapp:<uuid>`.
     app_id: String,
-    /// Directory within the app, for example `assets/icons`. Missing parents
-    /// are created.
+    /// Directory within the app; missing parents are created.
     path: String,
 }
 
@@ -139,8 +137,7 @@ struct ListDirParams {
 struct GrepParams {
     /// Id of the app being edited, for example `microapp:<uuid>`.
     app_id: String,
-    /// Files or directories to search, relative to the app root. Directories
-    /// are searched recursively. Empty searches the whole app.
+    /// Files or directories to search; empty searches the whole app.
     #[serde(default)]
     paths: Vec<String>,
     /// Regular expression matched against each line.
@@ -193,25 +190,12 @@ impl<R: Runtime> MicroappsServer<R> {
         Self { app }
     }
 
-    /// Resolves the managed app service for a tool call.
-    fn app_service(&self) -> Result<State<'_, AppService>, String> {
+    /// Copies the managed context for a tool call.
+    fn context(&self) -> Result<Context, String> {
         self.app
-            .try_state::<AppService>()
-            .ok_or_else(|| "AppService is not managed".to_owned())
-    }
-
-    /// Resolves the managed editor service for a tool call.
-    fn editor_service(&self) -> Result<State<'_, EditorService>, String> {
-        self.app
-            .try_state::<EditorService>()
-            .ok_or_else(|| "EditorService is not managed".to_owned())
-    }
-
-    /// Resolves the managed UI controller for a tool call.
-    fn ui_controller(&self) -> Result<State<'_, UiController>, String> {
-        self.app
-            .try_state::<UiController>()
-            .ok_or_else(|| "UiController is not managed".to_owned())
+            .try_state::<Context>()
+            .map(|context| context.inner().clone())
+            .ok_or_else(|| "Context is not managed".to_owned())
     }
 }
 
@@ -226,11 +210,15 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<ListAppsParams>,
     ) -> Result<Json<Vec<App>>, String> {
-        self.app_service()?
-            .list(&params.query, params.sort, params.descending)
-            .await
-            .map(Json)
-            .map_err(|error| error.to_string())
+        apps::list(
+            &self.context()?,
+            &params.query,
+            params.sort,
+            params.descending,
+        )
+        .await
+        .map(Json)
+        .map_err(|error| error.to_string())
     }
 
     /// Creates an app from the base app template.
@@ -242,13 +230,11 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<CreateAppParams>,
     ) -> Result<Json<App>, String> {
-        let app = self
-            .app_service()?
-            .create(&params.name, &params.description)
+        let app = apps::create(&self.context()?, &params.name, &params.description)
             .await
             .map_err(|error| error.to_string())?;
 
-        self.ui_controller()?.refresh_list_page();
+        self.context()?.ui().refresh_list_page();
 
         Ok(Json(app))
     }
@@ -262,15 +248,18 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<UpdateAppParams>,
     ) -> Result<Json<App>, String> {
-        let app = self
-            .app_service()?
-            .update(&params.app_id, &params.name, &params.description)
-            .await
-            .map_err(|error| error.to_string())?;
+        let app = apps::update(
+            &self.context()?,
+            &params.app_id,
+            &params.name,
+            &params.description,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
 
-        let ui = self.ui_controller()?;
-        ui.refresh_list_page();
-        ui.refresh_app(&app.id);
+        let context = self.context()?;
+        context.ui().refresh_list_page();
+        context.ui().refresh_app(&app.id);
 
         Ok(Json(app))
     }
@@ -286,14 +275,13 @@ impl<R: Runtime> MicroappsServer<R> {
     ) -> Result<Json<DeletedApp>, String> {
         let app_id = params.app_id;
 
-        self.app_service()?
-            .delete(&app_id)
+        apps::delete(&self.context()?, &app_id)
             .await
             .map_err(|error| error.to_string())?;
 
-        let ui = self.ui_controller()?;
-        ui.refresh_list_page();
-        ui.refresh_app(&app_id);
+        let context = self.context()?;
+        context.ui().refresh_list_page();
+        context.ui().refresh_app(&app_id);
 
         Ok(Json(DeletedApp {
             app_id,
@@ -312,16 +300,13 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<StartSessionParams>,
     ) -> Result<Json<Session>, String> {
-        let apps = self.app_service()?;
+        let context = self.context()?;
 
-        let session = self
-            .editor_service()?
-            .start_session(&apps, &params.app_id)
+        let session = editor::start_session(&context, &params.app_id)
             .await
             .map_err(|error| error.to_string())?;
 
-        let loaded = apps
-            .load(&session.app_id, false)
+        let loaded = apps::load(&context, &session.app_id, false)
             .await
             .map_err(|error| error.to_string())?;
 
@@ -342,11 +327,15 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<ReadFileParams>,
     ) -> Result<Json<FileContents>, String> {
-        let contents = self
-            .editor_service()?
-            .read_file(&params.app_id, &params.path, params.offset, params.limit)
-            .await
-            .map_err(|error| error.to_string())?;
+        let contents = editor::read_file(
+            &self.context()?,
+            &params.app_id,
+            &params.path,
+            params.offset,
+            params.limit,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
 
         Ok(Json(FileContents {
             path: params.path,
@@ -368,11 +357,15 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<GrepParams>,
     ) -> Result<Json<GrepResult>, String> {
-        self.editor_service()?
-            .grep(&params.app_id, &params.paths, &params.pattern)
-            .await
-            .map(Json)
-            .map_err(|error| error.to_string())
+        editor::grep(
+            &self.context()?,
+            &params.app_id,
+            &params.paths,
+            &params.pattern,
+        )
+        .await
+        .map(Json)
+        .map_err(|error| error.to_string())
     }
 
     /// Replaces a string in a file being edited.
@@ -387,19 +380,18 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<EditFileParams>,
     ) -> Result<Json<EditedFile>, String> {
-        let bytes = self
-            .editor_service()?
-            .edit_file(
-                &params.app_id,
-                &params.path,
-                &params.old_string,
-                &params.new_string,
-                params.replace_all,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+        let bytes = editor::edit_file(
+            &self.context()?,
+            &params.app_id,
+            &params.path,
+            &params.old_string,
+            &params.new_string,
+            params.replace_all,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
 
-        self.ui_controller()?.refresh_session(&params.app_id);
+        self.context()?.ui().refresh_session(&params.app_id);
 
         Ok(Json(EditedFile {
             path: params.path,
@@ -418,12 +410,16 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<WriteFileParams>,
     ) -> Result<Json<WrittenFile>, String> {
-        self.editor_service()?
-            .write_file(&params.app_id, &params.path, &params.contents)
-            .await
-            .map_err(|error| error.to_string())?;
+        editor::write_file(
+            &self.context()?,
+            &params.app_id,
+            &params.path,
+            &params.contents,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
 
-        self.ui_controller()?.refresh_session(&params.app_id);
+        self.context()?.ui().refresh_session(&params.app_id);
 
         Ok(Json(WrittenFile {
             path: params.path,
@@ -442,8 +438,7 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<CreateDirParams>,
     ) -> Result<Json<CreatedDir>, String> {
-        self.editor_service()?
-            .create_dir(&params.app_id, &params.path)
+        editor::create_dir(&self.context()?, &params.app_id, &params.path)
             .await
             .map_err(|error| error.to_string())?;
 
@@ -461,8 +456,7 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<ListDirParams>,
     ) -> Result<Json<Vec<DirEntry>>, String> {
-        self.editor_service()?
-            .list_dir(&params.app_id, &params.path)
+        editor::list_dir(&self.context()?, &params.app_id, &params.path)
             .await
             .map(Json)
             .map_err(|error| error.to_string())
@@ -478,18 +472,15 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<AppIdParams>,
     ) -> Result<Json<Session>, String> {
-        let apps = self.app_service()?;
-        let ui = self.ui_controller()?;
+        let context = self.context()?;
 
-        let session = self
-            .editor_service()?
-            .save(&apps, &params.app_id)
+        let session = editor::save(&context, &params.app_id)
             .await
             .map_err(|error| error.to_string())?;
 
-        ui.refresh_list_page();
-        ui.refresh_app(&session.app_id);
-        ui.session_saved(&session.app_id);
+        context.ui().refresh_list_page();
+        context.ui().refresh_app(&session.app_id);
+        context.ui().session_saved(&session.app_id);
 
         Ok(Json(session))
     }
@@ -506,8 +497,7 @@ impl<R: Runtime> MicroappsServer<R> {
     ) -> Result<Json<EndedSession>, String> {
         let app_id = params.app_id;
 
-        self.editor_service()?
-            .end_session(&app_id)
+        editor::end_session(&self.context()?, &app_id)
             .await
             .map_err(|error| error.to_string())?;
 

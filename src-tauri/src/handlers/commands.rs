@@ -1,14 +1,12 @@
 use tauri::{AppHandle, Runtime, State, ipc::Invoke};
 
-use crate::core::{mcp_server::McpEndpoint, ui_controller::UiController, windows};
+use crate::core::{context::Context, windows};
 use crate::services::{
-    apps::{App, AppService, AppSortColumn, LoadedApp},
-    editor::{EditorService, Session},
+    apps::{self, App, AppSortColumn, LoadedApp},
+    editor::{self, Session},
 };
 
 /// Builds the invoke handler for every Tauri command.
-///
-/// New commands only need to be added to the `generate_handler!` list below.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         list_apps,
@@ -23,22 +21,22 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     ]
 }
 
-/// Tauri command that exposes [`AppService::list`] to the host UI.
+/// Tauri command that exposes [`apps::list`] to the host UI.
 #[tauri::command]
 pub async fn list_apps(
     query: Option<String>,
     sort: Option<AppSortColumn>,
     descending: Option<bool>,
-    service: State<'_, AppService>,
+    context: State<'_, Context>,
 ) -> Result<Vec<App>, String> {
-    service
-        .list(
-            query.as_deref().unwrap_or_default(),
-            sort.unwrap_or_default(),
-            descending.unwrap_or(false),
-        )
-        .await
-        .map_err(|error| error.to_string())
+    apps::list(
+        context.inner(),
+        query.as_deref().unwrap_or_default(),
+        sort.unwrap_or_default(),
+        descending.unwrap_or(false),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Tauri command that creates a new app from the base app template.
@@ -46,10 +44,9 @@ pub async fn list_apps(
 pub async fn create_app(
     name: String,
     description: String,
-    service: State<'_, AppService>,
+    context: State<'_, Context>,
 ) -> Result<App, String> {
-    service
-        .create(&name, &description)
+    apps::create(context.inner(), &name, &description)
         .await
         .map_err(|error| error.to_string())
 }
@@ -60,28 +57,25 @@ pub async fn update_app(
     app_id: String,
     name: String,
     description: String,
-    service: State<'_, AppService>,
+    context: State<'_, Context>,
 ) -> Result<App, String> {
-    service
-        .update(&app_id, &name, &description)
+    apps::update(context.inner(), &app_id, &name, &description)
         .await
         .map_err(|error| error.to_string())
 }
 
 /// Tauri command that permanently deletes an app and its files.
 #[tauri::command]
-pub async fn delete_app(app_id: String, service: State<'_, AppService>) -> Result<(), String> {
-    service
-        .delete(&app_id)
+pub async fn delete_app(app_id: String, context: State<'_, Context>) -> Result<(), String> {
+    apps::delete(context.inner(), &app_id)
         .await
         .map_err(|error| error.to_string())
 }
 
 /// Tauri command that loads one app and records the view.
 #[tauri::command]
-pub async fn load_app(app_id: String, service: State<'_, AppService>) -> Result<LoadedApp, String> {
-    service
-        .load(&app_id, true)
+pub async fn load_app(app_id: String, context: State<'_, Context>) -> Result<LoadedApp, String> {
+    apps::load(context.inner(), &app_id, true)
         .await
         .map_err(|error| error.to_string())
 }
@@ -91,10 +85,9 @@ pub async fn load_app(app_id: String, service: State<'_, AppService>) -> Result<
 pub async fn open_app_window<R: Runtime>(
     app_id: String,
     app_handle: AppHandle<R>,
-    service: State<'_, AppService>,
+    context: State<'_, Context>,
 ) -> Result<(), String> {
-    let loaded = service
-        .load(&app_id, false)
+    let loaded = apps::load(context.inner(), &app_id, false)
         .await
         .map_err(|error| error.to_string())?;
 
@@ -105,16 +98,13 @@ pub async fn open_app_window<R: Runtime>(
 #[tauri::command]
 pub async fn load_session(
     app_id: String,
-    apps: State<'_, AppService>,
-    editor: State<'_, EditorService>,
+    context: State<'_, Context>,
 ) -> Result<LoadedApp, String> {
-    let session = editor
-        .get_session(&app_id)
+    let session = editor::get_session(context.inner(), &app_id)
         .await
         .map_err(|error| error.to_string())?;
 
-    let loaded = apps
-        .load(&app_id, false)
+    let loaded = apps::load(context.inner(), &app_id, false)
         .await
         .map_err(|error| error.to_string())?;
 
@@ -126,27 +116,18 @@ pub async fn load_session(
 
 /// Tauri command that publishes the open edit session for an app.
 #[tauri::command]
-pub async fn save_session(
-    app_id: String,
-    apps: State<'_, AppService>,
-    editor: State<'_, EditorService>,
-    ui: State<'_, UiController>,
-) -> Result<Session, String> {
-    let session = editor
-        .save(&apps, &app_id)
+pub async fn save_session(app_id: String, context: State<'_, Context>) -> Result<Session, String> {
+    let session = editor::save(context.inner(), &app_id)
         .await
         .map_err(|error| error.to_string())?;
 
-    ui.refresh_list_page();
+    context.ui().refresh_list_page();
 
     Ok(session)
 }
 
-/// Tauri command that returns the running MCP server's endpoint URL.
-///
-/// Returns `None` when the server is not listening, for example because its
-/// port was already in use at startup.
+/// Tauri command that returns the MCP endpoint URL, if listening.
 #[tauri::command]
-pub async fn get_mcp_endpoint(endpoint: State<'_, McpEndpoint>) -> Result<Option<String>, String> {
-    Ok(endpoint.url())
+pub async fn get_mcp_endpoint(context: State<'_, Context>) -> Result<Option<String>, String> {
+    Ok(context.mcp_endpoint())
 }

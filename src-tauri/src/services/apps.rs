@@ -12,14 +12,10 @@ use tokio::fs;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
-use crate::{
-    core::{
-        config::Config,
-        file_server,
-        fs::{copy_dir_all, is_dir, is_file},
-        store::APPS_DIRECTORY,
-    },
-    services::editor::EditorService,
+use crate::core::{
+    context::Context,
+    file_server,
+    fs::{copy_dir_all, is_dir, is_file},
 };
 
 /// File inside each app directory that describes the app.
@@ -78,381 +74,347 @@ struct NewAppMetadata<'a> {
     desc: &'a str,
 }
 
-/// Service for reading and creating apps in the data store.
-pub struct AppService {
-    apps_dir: PathBuf,
-    base_app_dir: PathBuf,
-    editor: EditorService,
-}
-
-impl AppService {
-    /// Creates an app service backed by the configured data store and base app
-    /// template.
-    pub fn new(config: &Config, base_app_dir: impl Into<PathBuf>, editor: EditorService) -> Self {
-        Self {
-            apps_dir: config.data_dir.join(APPS_DIRECTORY),
-            base_app_dir: base_app_dir.into(),
-            editor,
-        }
+/// Lists apps matching `query`, sorted by `column`.
+pub async fn list(
+    ctx: &Context,
+    query: &str,
+    column: AppSortColumn,
+    descending: bool,
+) -> io::Result<Vec<App>> {
+    if !is_dir(ctx.apps_dir()).await {
+        warn!(
+            "apps directory `{}` does not exist; returning an empty app list",
+            ctx.apps_dir().display()
+        );
+        return Ok(Vec::new());
     }
 
-    /// Lists every app that has a metadata file, keeping the apps that match
-    /// `query` and ordering them by `column`, descending when `descending` is
-    /// true.
-    pub async fn list(
-        &self,
-        query: &str,
-        column: AppSortColumn,
-        descending: bool,
-    ) -> io::Result<Vec<App>> {
-        if !is_dir(&self.apps_dir).await {
+    let mut apps = Vec::new();
+
+    let mut entries = fs::read_dir(ctx.apps_dir()).await.map_err(|error| {
+        warn!(
+            "failed to read apps directory `{}`: {error}",
+            ctx.apps_dir().display()
+        );
+        error
+    })?;
+
+    while let Some(entry) = entries.next_entry().await.map_err(|error| {
+        warn!(
+            "failed to read an entry in apps directory `{}`: {error}",
+            ctx.apps_dir().display()
+        );
+        error
+    })? {
+        let path = entry.path();
+
+        if !is_dir(&path).await {
             warn!(
-                "apps directory `{}` does not exist; returning an empty app list",
-                self.apps_dir.display()
+                "skipping `{}`: entries in the apps directory must be directories",
+                path.display()
             );
-            return Ok(Vec::new());
+            continue;
         }
 
-        let mut apps = Vec::new();
-
-        let mut entries = fs::read_dir(&self.apps_dir).await.map_err(|error| {
-            warn!(
-                "failed to read apps directory `{}`: {error}",
-                self.apps_dir.display()
-            );
-            error
-        })?;
-
-        while let Some(entry) = entries.next_entry().await.map_err(|error| {
-            warn!(
-                "failed to read an entry in apps directory `{}`: {error}",
-                self.apps_dir.display()
-            );
-            error
-        })? {
-            let path = entry.path();
-
-            if !is_dir(&path).await {
-                warn!(
-                    "skipping `{}`: entries in the apps directory must be directories",
-                    path.display()
-                );
-                continue;
-            }
-
-            let Some(id) = path.file_name().and_then(|name| name.to_str()) else {
-                warn!(
-                    "skipping app directory `{}`: directory name is not valid UTF-8",
-                    path.display()
-                );
-                continue;
-            };
-
-            if !is_valid_app_id(id) {
-                warn!(
-                    "skipping app directory `{}`: `{id}` is not a valid app id",
-                    path.display()
-                );
-                continue;
-            }
-
-            let metadata_path = path.join(METADATA_FILE);
-            if !is_file(&metadata_path).await {
-                warn!(
-                    "skipping app directory `{}`: missing `{METADATA_FILE}`",
-                    path.display()
-                );
-                continue;
-            }
-
-            let app = self.read_app(&path, &metadata_path).await?;
-            apps.push(app);
-        }
-
-        apps.retain(|app| matches_search(query, &[&app.name, &app.description]));
-        sort_apps(&mut apps, column, descending);
-
-        Ok(apps)
-    }
-
-    /// Creates a new app by copying the base app and writing its metadata.
-    ///
-    /// The app id is a randomly generated UUID prefixed with `microapp:`.
-    /// If copying fails, the partially created app directory is removed so it
-    /// never shows up in the app list.
-    pub async fn create(&self, name: &str, description: &str) -> io::Result<App> {
-        let name = name.trim();
-        let description = description.trim();
-
-        if name.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "app name cannot be empty",
-            ));
-        }
-
-        if !is_dir(&self.base_app_dir).await {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "base app directory `{}` does not exist",
-                    self.base_app_dir.display()
-                ),
-            ));
-        }
-
-        let (id, app_dir) = self.reserve_app_dir().await?;
-
-        if let Err(error) = self.populate_app(&app_dir, name, description).await {
-            if let Err(cleanup_error) = fs::remove_dir_all(&app_dir).await {
-                warn!(
-                    "failed to clean up incomplete app `{}`: {cleanup_error}",
-                    app_dir.display()
-                );
-            }
-
-            return Err(error);
-        }
-
-        let banner_url = self.banner_url(&id).await;
-
-        Ok(App {
-            id,
-            name: name.to_owned(),
-            description: description.to_owned(),
-            banner_url,
-            last_viewed_at: None,
-        })
-    }
-
-    /// Reserves a new app directory named after a prefixed, randomly generated
-    /// UUID.
-    ///
-    /// The loop retries on the astronomically unlikely event of a collision
-    /// with an existing app directory.
-    async fn reserve_app_dir(&self) -> io::Result<(String, PathBuf)> {
-        loop {
-            let id = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
-            let app_dir = self.apps_dir.join(&id);
-
-            match fs::create_dir(&app_dir).await {
-                Ok(()) => return Ok((id, app_dir)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
-    /// Copies the base app into an already reserved directory and writes the
-    /// supplied metadata.
-    async fn populate_app(&self, app_dir: &Path, name: &str, description: &str) -> io::Result<()> {
-        copy_dir_all(&self.base_app_dir, app_dir).await?;
-
-        let metadata = NewAppMetadata {
-            name,
-            desc: description,
-        };
-        let contents = serde_json::to_string_pretty(&metadata)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-
-        fs::write(app_dir.join(METADATA_FILE), contents).await
-    }
-
-    /// Updates an app's name and description in its metadata file.
-    pub async fn update(&self, id: &str, name: &str, description: &str) -> io::Result<App> {
-        let name = name.trim();
-        let description = description.trim();
-
-        if name.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "app name cannot be empty",
-            ));
-        }
-
-        let app_dir = self.app_dir(id)?;
-        let metadata_path = app_dir.join(METADATA_FILE);
-
-        if !is_file(&metadata_path).await {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("app `{id}` not found"),
-            ));
-        }
-
-        let mut metadata = read_metadata(id, &metadata_path).await?;
-        metadata.name = name.to_owned();
-        metadata.description = description.to_owned();
-        write_metadata(&metadata_path, &metadata).await?;
-
-        Ok(App {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            description: description.to_owned(),
-            banner_url: self.banner_url(id).await,
-            last_viewed_at: metadata.last_viewed_at,
-        })
-    }
-
-    /// Deletes an app, every file in its directory and any open draft.
-    pub async fn delete(&self, id: &str) -> io::Result<()> {
-        let app_dir = self.app_dir(id)?;
-
-        if !is_dir(&app_dir).await {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("app `{id}` not found"),
-            ));
-        }
-
-        fs::remove_dir_all(app_dir).await?;
-
-        if let Err(error) = self.editor.discard_session(id).await {
-            warn!("failed to remove the draft session for app `{id}`: {error}");
-        }
-
-        Ok(())
-    }
-
-    /// Loads an app and verifies its source. Records the view when
-    /// `record_view` is true.
-    pub async fn load(&self, id: &str, record_view: bool) -> io::Result<LoadedApp> {
-        let app_dir = self.app_dir(id)?;
-        let metadata_path = app_dir.join(METADATA_FILE);
-
-        if !is_file(&metadata_path).await {
-            warn!(
-                "app `{id}` not found: missing `{}`",
-                metadata_path.display()
-            );
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("app `{id}` not found"),
-            ));
-        }
-
-        // Fail before recording a view when there is nothing to open.
-        let source_url = self.get_app_url(id).await?;
-
-        let mut metadata = read_metadata(id, &metadata_path).await?;
-
-        if record_view {
-            if let Ok(timestamp) = now_millis() {
-                metadata.last_viewed_at = Some(timestamp);
-            }
-
-            if let Err(error) = write_metadata(&metadata_path, &metadata).await {
-                warn!("failed to record view for app `{id}`: {error}");
-            }
-        }
-
-        Ok(LoadedApp {
-            app: App {
-                id: id.to_owned(),
-                name: metadata.name,
-                description: metadata.description,
-                banner_url: self.banner_url(id).await,
-                last_viewed_at: metadata.last_viewed_at,
-            },
-            source_url,
-        })
-    }
-
-    /// Absolute directory that contains an app's source files.
-    pub fn source_dir(&self, id: &str) -> io::Result<PathBuf> {
-        Ok(self.app_dir(id)?.join(SOURCE_DIRECTORY))
-    }
-
-    /// URL of the app's card banner: its own `banner.svg` when present,
-    /// otherwise the runtime-provided default.
-    async fn banner_url(&self, id: &str) -> Option<String> {
-        let banner_path = self.source_dir(id).ok()?.join(file_server::BANNER_FILE);
-
-        if is_file(&banner_path).await {
-            // Version the URL by modification time so a replaced banner is not
-            // served from the webview's image cache.
-            let version = fs::metadata(&banner_path)
-                .await
-                .ok()
-                .and_then(|metadata| metadata.modified().ok())
-                .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis())
-                .unwrap_or_default();
-
-            Some(format!("{}?v={version}", file_server::build_banner_url(id)))
-        } else {
-            Some(file_server::build_default_banner_url())
-        }
-    }
-
-    /// Resolves the URL of an app's source, verifying that it exists.
-    pub async fn get_app_url(&self, id: &str) -> io::Result<String> {
-        let index_path = self.source_dir(id)?.join(file_server::INDEX_FILE);
-
-        if !is_file(&index_path).await {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "app `{id}` has no source (expected `{}`)",
-                    index_path.display()
-                ),
-            ));
-        }
-
-        Ok(file_server::build_source_url(id))
-    }
-
-    /// Reads an app's metadata and resolves its card banner.
-    async fn read_app(&self, app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
-        let Some(id) = app_dir.file_name().and_then(|name| name.to_str()) else {
+        let Some(id) = path.file_name().and_then(|name| name.to_str()) else {
             warn!(
                 "skipping app directory `{}`: directory name is not valid UTF-8",
-                app_dir.display()
+                path.display()
             );
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("app directory `{}` has an invalid name", app_dir.display()),
-            ));
+            continue;
         };
 
-        let metadata = read_metadata(id, metadata_path).await?;
+        if !is_valid_app_id(id) {
+            warn!(
+                "skipping app directory `{}`: `{id}` is not a valid app id",
+                path.display()
+            );
+            continue;
+        }
 
-        Ok(App {
+        let metadata_path = path.join(METADATA_FILE);
+        if !is_file(&metadata_path).await {
+            warn!(
+                "skipping app directory `{}`: missing `{METADATA_FILE}`",
+                path.display()
+            );
+            continue;
+        }
+
+        let app = read_app(ctx, &path, &metadata_path).await?;
+        apps.push(app);
+    }
+
+    apps.retain(|app| matches_search(query, &[&app.name, &app.description]));
+    sort_apps(&mut apps, column, descending);
+
+    Ok(apps)
+}
+
+/// Creates an app from the base template; removes it if copying fails.
+pub async fn create(ctx: &Context, name: &str, description: &str) -> io::Result<App> {
+    let name = name.trim();
+    let description = description.trim();
+
+    if name.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "app name cannot be empty",
+        ));
+    }
+
+    if !is_dir(ctx.base_app_dir()).await {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "base app directory `{}` does not exist",
+                ctx.base_app_dir().display()
+            ),
+        ));
+    }
+
+    let (id, app_dir) = reserve_app_dir(ctx).await?;
+
+    if let Err(error) = populate_app(ctx, &app_dir, name, description).await {
+        if let Err(cleanup_error) = fs::remove_dir_all(&app_dir).await {
+            warn!(
+                "failed to clean up incomplete app `{}`: {cleanup_error}",
+                app_dir.display()
+            );
+        }
+
+        return Err(error);
+    }
+
+    let banner = banner_url(ctx, &id).await;
+
+    Ok(App {
+        id,
+        name: name.to_owned(),
+        description: description.to_owned(),
+        banner_url: banner,
+        last_viewed_at: None,
+    })
+}
+
+/// Reserves an app directory with a random UUID, retrying on collision.
+async fn reserve_app_dir(ctx: &Context) -> io::Result<(String, PathBuf)> {
+    loop {
+        let id = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
+        let app_dir = ctx.apps_dir().join(&id);
+
+        match fs::create_dir(&app_dir).await {
+            Ok(()) => return Ok((id, app_dir)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Copies the base app into `app_dir` and writes its metadata.
+async fn populate_app(
+    ctx: &Context,
+    app_dir: &Path,
+    name: &str,
+    description: &str,
+) -> io::Result<()> {
+    copy_dir_all(ctx.base_app_dir(), app_dir).await?;
+
+    let metadata = NewAppMetadata {
+        name,
+        desc: description,
+    };
+    let contents = serde_json::to_string_pretty(&metadata)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+    fs::write(app_dir.join(METADATA_FILE), contents).await
+}
+
+/// Updates an app's name and description in its metadata file.
+pub async fn update(ctx: &Context, id: &str, name: &str, description: &str) -> io::Result<App> {
+    let name = name.trim();
+    let description = description.trim();
+
+    if name.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "app name cannot be empty",
+        ));
+    }
+
+    let app_path = app_dir(ctx, id)?;
+    let metadata_path = app_path.join(METADATA_FILE);
+
+    if !is_file(&metadata_path).await {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("app `{id}` not found"),
+        ));
+    }
+
+    let mut metadata = read_metadata(id, &metadata_path).await?;
+    metadata.name = name.to_owned();
+    metadata.description = description.to_owned();
+    write_metadata(&metadata_path, &metadata).await?;
+
+    Ok(App {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        description: description.to_owned(),
+        banner_url: banner_url(ctx, id).await,
+        last_viewed_at: metadata.last_viewed_at,
+    })
+}
+
+/// Deletes an app, every file in its directory and any open draft.
+pub async fn delete(ctx: &Context, id: &str) -> io::Result<()> {
+    let app_path = app_dir(ctx, id)?;
+
+    if !is_dir(&app_path).await {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("app `{id}` not found"),
+        ));
+    }
+
+    fs::remove_dir_all(app_path).await?;
+
+    if let Err(error) = super::editor::discard_session(ctx, id).await {
+        warn!("failed to remove the draft session for app `{id}`: {error}");
+    }
+
+    Ok(())
+}
+
+/// Loads an app and its source URL, recording a view when asked.
+pub async fn load(ctx: &Context, id: &str, record_view: bool) -> io::Result<LoadedApp> {
+    let app_path = app_dir(ctx, id)?;
+    let metadata_path = app_path.join(METADATA_FILE);
+
+    if !is_file(&metadata_path).await {
+        warn!(
+            "app `{id}` not found: missing `{}`",
+            metadata_path.display()
+        );
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("app `{id}` not found"),
+        ));
+    }
+
+    // Fail before recording a view when there is nothing to open.
+    let source_url = get_app_url(ctx, id).await?;
+
+    let mut metadata = read_metadata(id, &metadata_path).await?;
+
+    if record_view {
+        if let Ok(timestamp) = now_millis() {
+            metadata.last_viewed_at = Some(timestamp);
+        }
+
+        if let Err(error) = write_metadata(&metadata_path, &metadata).await {
+            warn!("failed to record view for app `{id}`: {error}");
+        }
+    }
+
+    Ok(LoadedApp {
+        app: App {
             id: id.to_owned(),
             name: metadata.name,
             description: metadata.description,
-            banner_url: self.banner_url(id).await,
+            banner_url: banner_url(ctx, id).await,
             last_viewed_at: metadata.last_viewed_at,
-        })
-    }
+        },
+        source_url,
+    })
+}
 
-    /// Resolves an app id to its directory, rejecting ids that could escape
-    /// the apps directory.
-    fn app_dir(&self, id: &str) -> io::Result<PathBuf> {
-        if !is_valid_app_id(id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid app id `{id}`"),
-            ));
-        }
+/// Absolute directory that contains an app's source files.
+pub fn source_dir(ctx: &Context, id: &str) -> io::Result<PathBuf> {
+    Ok(app_dir(ctx, id)?.join(SOURCE_DIRECTORY))
+}
 
-        Ok(self.apps_dir.join(id))
+/// URL of the app's banner, falling back to the platform default.
+async fn banner_url(ctx: &Context, id: &str) -> Option<String> {
+    let banner_path = source_dir(ctx, id).ok()?.join(file_server::BANNER_FILE);
+
+    if is_file(&banner_path).await {
+        // Version by mtime so a replaced banner is not cached.
+        let version = fs::metadata(&banner_path)
+            .await
+            .ok()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis())
+            .unwrap_or_default();
+
+        Some(format!("{}?v={version}", file_server::build_banner_url(id)))
+    } else {
+        Some(file_server::build_default_banner_url())
     }
 }
 
-/// App ids are directory names and URL path segments, formatted as
-/// `microapp:` followed by a canonical lowercase, hyphenated UUID.
+/// Resolves the URL of an app's source, verifying that it exists.
+pub async fn get_app_url(ctx: &Context, id: &str) -> io::Result<String> {
+    let index_path = source_dir(ctx, id)?.join(file_server::INDEX_FILE);
+
+    if !is_file(&index_path).await {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "app `{id}` has no source (expected `{}`)",
+                index_path.display()
+            ),
+        ));
+    }
+
+    Ok(file_server::build_source_url(id))
+}
+
+/// Reads an app's metadata and resolves its card banner.
+async fn read_app(ctx: &Context, app_dir: &Path, metadata_path: &Path) -> io::Result<App> {
+    let Some(id) = app_dir.file_name().and_then(|name| name.to_str()) else {
+        warn!(
+            "skipping app directory `{}`: directory name is not valid UTF-8",
+            app_dir.display()
+        );
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("app directory `{}` has an invalid name", app_dir.display()),
+        ));
+    };
+
+    let metadata = read_metadata(id, metadata_path).await?;
+
+    Ok(App {
+        id: id.to_owned(),
+        name: metadata.name,
+        description: metadata.description,
+        banner_url: banner_url(ctx, id).await,
+        last_viewed_at: metadata.last_viewed_at,
+    })
+}
+
+/// Resolves an app id to its directory.
+fn app_dir(ctx: &Context, id: &str) -> io::Result<PathBuf> {
+    if !is_valid_app_id(id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid app id `{id}`"),
+        ));
+    }
+
+    Ok(ctx.apps_dir().join(id))
+}
+
+/// Whether `id` is `microapp:` plus a canonical lowercase UUID.
 pub(crate) fn is_valid_app_id(id: &str) -> bool {
     id.strip_prefix(APP_ID_PREFIX).is_some_and(|uuid| {
         Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid)
     })
 }
 
-/// Normalizes text for search by stripping diacritics, lowercasing and
-/// collapsing every run of non-alphanumeric characters into one space.
-///
-/// For example, `"Café Menu"`, `"cafe-menu"` and `"CAFE  menu"` all normalize
-/// to `"cafe menu"`.
+/// Folds text to lowercase alphanumeric words for search.
 fn normalize_search_text(text: &str) -> String {
     fold_text(text)
         .chars()
@@ -469,10 +431,7 @@ fn normalize_search_text(text: &str) -> String {
         .join(" ")
 }
 
-/// Whether every whitespace-separated term in `query` occurs in `fields`.
-///
-/// Matching is substring-based on normalized text, so a query of `"cafe"` finds
-/// `"Café"` and `"the-cafe"`. An empty query matches every app.
+/// Whether every query term occurs in `fields`; empty matches all.
 fn matches_search(query: &str, fields: &[&str]) -> bool {
     let query = normalize_search_text(query);
 
@@ -508,8 +467,7 @@ fn compare_names(a: &App, b: &App) -> Ordering {
     fold_text(&a.name).cmp(&fold_text(&b.name))
 }
 
-/// Compares view timestamps with apps that were never viewed last, regardless
-/// of direction.
+/// Compares view timestamps, never-viewed apps last.
 fn compare_last_viewed(a: &App, b: &App, descending: bool) -> Ordering {
     match (a.last_viewed_at, b.last_viewed_at) {
         (Some(a_time), Some(b_time)) => {
@@ -577,6 +535,7 @@ mod tests {
     use std::{fs as std_fs, path::PathBuf};
 
     use super::*;
+    use crate::core::{store::APPS_DIRECTORY, ui_controller::UiController};
 
     fn temp_data_dir() -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -586,16 +545,8 @@ mod tests {
         ))
     }
 
-    fn app_service(data_dir: &Path) -> AppService {
-        let config = Config {
-            data_dir: data_dir.to_path_buf(),
-        };
-
-        AppService::new(
-            &config,
-            data_dir.join("base_app"),
-            EditorService::new(&config),
-        )
+    fn context(data_dir: &Path) -> Context {
+        Context::new(data_dir, data_dir.join("base_app"), UiController::default())
     }
 
     fn write_base_app(base_app_dir: &Path) {
@@ -668,9 +619,9 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
-        let app = tauri::async_runtime::block_on(service.create("My First App", " Does things "))
+        let app = tauri::async_runtime::block_on(create(&ctx, "My First App", " Does things "))
             .expect("create app");
 
         assert_prefixed_uuid(&app.id);
@@ -692,7 +643,7 @@ mod tests {
         assert_eq!(metadata["name"].as_str(), Some("My First App"));
         assert_eq!(metadata["desc"].as_str(), Some("Does things"));
 
-        let duplicate = tauri::async_runtime::block_on(service.create("My First App", ""))
+        let duplicate = tauri::async_runtime::block_on(create(&ctx, "My First App", ""))
             .expect("create duplicate app");
         assert_ne!(duplicate.id, app.id);
         assert_prefixed_uuid(&duplicate.id);
@@ -707,10 +658,10 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
         let app =
-            tauri::async_runtime::block_on(service.create("No Banner", "")).expect("create app");
+            tauri::async_runtime::block_on(create(&ctx, "No Banner", "")).expect("create app");
         assert_eq!(
             app.banner_url,
             Some(file_server::build_default_banner_url())
@@ -723,7 +674,7 @@ mod tests {
             .join(file_server::BANNER_FILE);
         std_fs::write(&banner_path, "<svg></svg>").expect("write banner");
 
-        let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+        let listed = tauri::async_runtime::block_on(list(&ctx, "", AppSortColumn::Name, false))
             .expect("list apps");
         assert_eq!(listed.len(), 1);
         let banner_url = listed[0].banner_url.as_deref().expect("banner url");
@@ -732,7 +683,7 @@ mod tests {
 
         std_fs::remove_file(&banner_path).expect("remove banner");
 
-        let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+        let listed = tauri::async_runtime::block_on(list(&ctx, "", AppSortColumn::Name, false))
             .expect("list apps");
         assert_eq!(listed.len(), 1);
         assert_eq!(
@@ -750,20 +701,20 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
-        let cafe = tauri::async_runtime::block_on(service.create("Café Menu", "Coffee and cake"))
+        let cafe = tauri::async_runtime::block_on(create(&ctx, "Café Menu", "Coffee and cake"))
             .expect("create app");
-        tauri::async_runtime::block_on(service.create("Beta", "Second app")).expect("create app");
+        tauri::async_runtime::block_on(create(&ctx, "Beta", "Second app")).expect("create app");
         let eclair =
-            tauri::async_runtime::block_on(service.create("Éclair", "")).expect("create app");
+            tauri::async_runtime::block_on(create(&ctx, "Éclair", "")).expect("create app");
 
         // Give the apps explicit view times; `Beta` was never viewed.
         set_last_viewed(&data_dir, &cafe.id, 200);
         set_last_viewed(&data_dir, &eclair.id, 100);
 
         let list = |query: &str, column: AppSortColumn, descending: bool| {
-            tauri::async_runtime::block_on(service.list(query, column, descending))
+            tauri::async_runtime::block_on(list(&ctx, query, column, descending))
                 .expect("list apps")
                 .into_iter()
                 .map(|app| app.name)
@@ -779,8 +730,7 @@ mod tests {
             ["Éclair", "Café Menu", "Beta"]
         );
 
-        // Normalized matching ignores case, diacritics and punctuation, and
-        // requires every term to occur in the name or description.
+        // Matching ignores case, diacritics and punctuation.
         assert_eq!(list("cafe", AppSortColumn::Name, false), ["Café Menu"]);
         assert_eq!(
             list("CAKE  coffee", AppSortColumn::Name, false),
@@ -813,12 +763,13 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
-        let app = tauri::async_runtime::block_on(service.create("Old Name", "Old description"))
+        let app = tauri::async_runtime::block_on(create(&ctx, "Old Name", "Old description"))
             .expect("create app");
 
-        let updated = tauri::async_runtime::block_on(service.update(
+        let updated = tauri::async_runtime::block_on(update(
+            &ctx,
             &app.id,
             " New Name ",
             " New description ",
@@ -829,7 +780,7 @@ mod tests {
         assert_eq!(updated.name, "New Name");
         assert_eq!(updated.description, "New description");
 
-        let loaded = tauri::async_runtime::block_on(service.load(&app.id, true)).expect("load app");
+        let loaded = tauri::async_runtime::block_on(load(&ctx, &app.id, true)).expect("load app");
         assert_eq!(loaded.app.id, updated.id);
         assert_eq!(loaded.app.name, updated.name);
         assert_eq!(loaded.app.description, updated.description);
@@ -844,12 +795,12 @@ mod tests {
         assert_eq!(metadata["name"].as_str(), Some("New Name"));
         assert_eq!(metadata["desc"].as_str(), Some("New description"));
 
-        let error = tauri::async_runtime::block_on(service.update(&app.id, "   ", "description"))
+        let error = tauri::async_runtime::block_on(update(&ctx, &app.id, "   ", "description"))
             .expect_err("empty name should be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 
         let missing = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
-        let error = tauri::async_runtime::block_on(service.update(&missing, "Name", "Description"))
+        let error = tauri::async_runtime::block_on(update(&ctx, &missing, "Name", "Description"))
             .expect_err("updating a missing app should fail");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
 
@@ -863,13 +814,13 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
-        let app = tauri::async_runtime::block_on(service.create("Viewed App", "Description"))
+        let app = tauri::async_runtime::block_on(create(&ctx, "Viewed App", "Description"))
             .expect("create app");
         assert_eq!(app.last_viewed_at, None);
 
-        let loaded = tauri::async_runtime::block_on(service.load(&app.id, true)).expect("load app");
+        let loaded = tauri::async_runtime::block_on(load(&ctx, &app.id, true)).expect("load app");
         let timestamp = loaded.app.last_viewed_at.expect("view timestamp is set");
         assert!(timestamp > 0, "view timestamp should be recorded");
         assert_eq!(loaded.app.id, app.id);
@@ -880,7 +831,7 @@ mod tests {
             file_server::build_source_url(&loaded.app.id)
         );
 
-        let listed = tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+        let listed = tauri::async_runtime::block_on(list(&ctx, "", AppSortColumn::Name, false))
             .expect("list apps");
         assert_eq!(listed, vec![loaded.app.clone()]);
 
@@ -898,12 +849,12 @@ mod tests {
         assert_eq!(metadata["desc"].as_str(), Some("Description"));
 
         let renamed =
-            tauri::async_runtime::block_on(service.update(&app.id, "Renamed", "New description"))
+            tauri::async_runtime::block_on(update(&ctx, &app.id, "Renamed", "New description"))
                 .expect("update app");
         assert_eq!(renamed.last_viewed_at, Some(timestamp));
 
         let missing = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
-        let error = tauri::async_runtime::block_on(service.load(&missing, true))
+        let error = tauri::async_runtime::block_on(load(&ctx, &missing, true))
             .expect_err("loading a missing app should fail");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
 
@@ -917,23 +868,23 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
         let app =
-            tauri::async_runtime::block_on(service.create("Delete Me", "")).expect("create app");
+            tauri::async_runtime::block_on(create(&ctx, "Delete Me", "")).expect("create app");
         let app_dir = data_dir.join(APPS_DIRECTORY).join(&app.id);
         assert!(app_dir.is_dir());
 
-        tauri::async_runtime::block_on(service.delete(&app.id)).expect("delete app");
+        tauri::async_runtime::block_on(delete(&ctx, &app.id)).expect("delete app");
 
         assert!(!app_dir.exists());
         assert!(
-            tauri::async_runtime::block_on(service.list("", AppSortColumn::Name, false))
+            tauri::async_runtime::block_on(list(&ctx, "", AppSortColumn::Name, false))
                 .expect("list apps")
                 .is_empty()
         );
 
-        let error = tauri::async_runtime::block_on(service.delete(&app.id))
+        let error = tauri::async_runtime::block_on(delete(&ctx, &app.id))
             .expect_err("deleting a missing app should fail");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
 
@@ -947,9 +898,9 @@ mod tests {
         std_fs::create_dir_all(data_dir.join(APPS_DIRECTORY)).expect("create apps dir");
         write_base_app(&base_app_dir);
 
-        let service = app_service(&data_dir);
+        let ctx = context(&data_dir);
 
-        let error = tauri::async_runtime::block_on(service.create("   ", "description"))
+        let error = tauri::async_runtime::block_on(create(&ctx, "   ", "description"))
             .expect_err("empty name should be rejected");
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);

@@ -62,20 +62,20 @@ src-tauri/
     ├── lib.rs        Builder, plugins, protocol registration, setup
     ├── handlers/
     │   ├── commands.rs  Tauri command handlers
-    │   └── mcp.rs    MCP tools exposing AppService
+    │   └── mcp.rs    MCP tools calling the service functions
     ├── core/
+    │   ├── context.rs  Context: shared state (paths, MCP endpoint, UI)
     │   ├── file_server.rs  microapp:// protocol (app + platform assets, CSP)
     │   ├── fs.rs      Shared filesystem helpers
     │   ├── mcp_server.rs  In-process MCP streamable HTTP server
-    │   ├── config.rs  MICROAPPS_DATA_DIR / platform data dir
     │   ├── store.rs   Data store directory initialization
     │   └── ui_controller.rs  Host UI refresh events
     ├── services/
-    │   ├── apps.rs   AppService: list/get/source_dir/get_app_url
-    │   └── editor.rs EditorService: draft edit sessions for app source
+    │   ├── apps.rs   app lifecycle functions: list/create/update/delete/load
+    │   └── editor.rs draft-session functions: read/write/grep/save
 ```
 
-`core/fs.rs` holds the filesystem primitives the services share — `is_dir`,
+`core/fs.rs` holds the filesystem primitives the service modules share — `is_dir`,
 `is_file`, `copy_dir_all` and `replace_dir` (staged, rename-based directory
 swap). Add new generic file helpers there instead of duplicating them in a
 service.
@@ -116,11 +116,14 @@ local data, not source changes.
 
 - `core/ui_controller.rs` provides `UiController`, which emits
   `microapps:ui-control` events shaped as `{ type, payload: { appId? } }`.
-  `refresh_list_page()` reloads the app list and `refresh_app(app_id)` reloads
-  one app page.
-- Only the MCP tools call `UiController` after successful mutations. Tauri
-  commands are initiated by the host UI, which already refreshes itself. It is
-  managed state resolved with `try_state`, like `AppService`.
+  `refresh_list_page()` reloads the app list, `refresh_app(app_id)` reloads one
+  app page, and `refresh_session` / `session_saved` target the edit window.
+- `UiController` is held as a field on `Context`, passed to `Context::new`, and
+  reached with `context.ui()`; it is not managed separately. `setup` passes
+  `UiController::new(app.handle().clone())`, while tests use
+  `UiController::default()` as a no-op.
+- Only the MCP tools call the refresh methods after successful mutations. Tauri
+  commands are initiated by the host UI, which already refreshes itself.
 - `src/services/ui_events.ts` exports `useBindControlEvent`, which binds
   `refreshListPage` and `refreshApp(appId)` callbacks for a component's
   lifetime. `ListPage` reloads its list; `AppPage` reloads the matching app.
@@ -146,19 +149,28 @@ local data, not source changes.
 
 ### Rust backend
 
-- `lib.rs` registers the async `microapp://` protocol and manages `Config` and
-  `AppService` state in `setup`.
+- `lib.rs` registers the async `microapp://` protocol and manages `Context`
+  state in `setup`.
+- `core/context.rs` defines `Context`, the sole state holder. `Context::load`
+  resolves the data directory (`MICROAPPS_DATA_DIR`, else the platform app data
+  directory) and the bundled base app template. `Context` holds the apps,
+  sessions and base-app directories, the published MCP endpoint URL and a
+  `UiController`; it is the only value registered with Tauri and is passed by
+  reference to every function in `apps.rs` and `editor.rs`. Add new shared paths
+  or state here.
+- `apps.rs` and `editor.rs` contain free `async` functions that take
+  `ctx: &Context` as their first argument; they do not own state or methods.
 - All commands live in `handlers/commands.rs` and must be added to the
   `generate_handler!` list in `handler()`.
-- Commands and `AppService` methods are `async`; file I/O uses `tokio::fs`.
+- Commands and service functions are `async`; file I/O uses `tokio::fs`.
   Convert `io::Error` to `String` only at the command boundary.
-- `AppService::get_app_url` validates that the app's `index.html` exists and
-  returns the protocol URL. `load_app` returns `LoadedApp { app, source_url }`.
+- `apps::get_app_url` validates that the app's `index.html` exists and returns
+  the protocol URL. `load_app` returns `LoadedApp { app, source_url }`.
 
 ### Draft editing sessions
 
-- `services/editor.rs` provides `EditorService`, which owns one draft session
-  per app. `start_session` copies the app's `src/` to
+- `services/editor.rs` provides draft-session functions over `Context`, with
+  one draft session per app. `start_session` copies the app's `src/` to
   `<data-dir>/sessions/<app-id>/src/`; `read_file`, `write_file`, `edit_file`,
   `grep`, `create_dir` and `list_dir` edit that copy; `save` replaces the
   app's `src/` with it; `end_session` deletes it.
@@ -171,14 +183,10 @@ local data, not source changes.
   path can never escape the session.
 - `save` copies the draft next to the app's `src/`, then swaps with two renames
   and restores the previous directory if the swap fails. It leaves the session
-  open and does not touch `UiController`; the MCP tool refreshes the list and
-  the app.
+  open and does not emit UI events; the MCP tool refreshes the list and the
+  app.
 - Deleting an app deletes its session directory too, so a draft is never left
-  behind.
-- `EditorService` is stateless apart from the data directory, so `setup`
-  creates one and passes a clone to `AppService::new`. `AppService::delete`
-  uses it to discard the app's session, and `start_session` and `save` take
-  `&AppService` as a parameter instead of storing one.
+  behind: `apps::delete` calls `editor::discard_session` with the same context.
 
 ### In-process MCP server
 
@@ -193,16 +201,17 @@ local data, not source changes.
   `create_app`, `update_app` and `delete_app`, plus the draft session
   lifecycle: `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
   `create_dir`, `list_dir`, `save_session` and `end_session`. Add new lifecycle
-  operations to both the service and `handlers/mcp.rs` so the surfaces stay in
-  sync, and notify `UiController` so open windows refresh. `AppService::load`,
-  `get_app_url` and `source_dir` remain internal helpers.
-- The MCP handler holds an `AppHandle` and resolves services with
-  `try_state::<AppService>()`, matching command DI. Manage every service before
+  operations to both the service functions and `handlers/mcp.rs` so the
+  surfaces stay in sync, and call the `context.ui()` refresh methods so open
+  windows refresh. `apps::load`, `get_app_url` and `source_dir` remain internal
+  helpers.
+- The MCP handler holds an `AppHandle` and resolves the context with
+  `try_state::<Context>()`, matching command DI. Manage `Context` before
   spawning the MCP server in `setup`.
-- `McpEndpoint` managed state publishes the actual bound URL, including a
-  custom `MICROAPPS_MCP_ADDR` or an OS-assigned port. The `get_mcp_endpoint`
-  command exposes it to the host UI, whose Connect popup reads it instead of
-  hardcoding the default address.
+- `Context::mcp_endpoint` publishes the actual bound URL (including a custom
+  `MICROAPPS_MCP_ADDR` or an OS-assigned port) and clears it when the server
+  stops. The `get_mcp_endpoint` command exposes it to the host UI, whose Connect
+  popup reads it instead of hardcoding the default address.
 - `App`, `LoadedApp` and `AppSortColumn` derive `JsonSchema` from rmcp's
   `schemars` re-export so tool inputs and structured outputs are generated from
   the service types. Use `rmcp::schemars` rather than adding a direct `schemars`
@@ -214,7 +223,7 @@ local data, not source changes.
 
 - `core/file_server.rs` serves `/<app-id>/<rest>` from
   `<data-dir>/apps/<app-id>/src`. It extracts the app id, validates it
-  via `AppService::source_dir`, rewrites the URI to `/<rest>`, and delegates
+  via `apps::source_dir`, rewrites the URI to `/<rest>`, and delegates
   to `tower_http::services::ServeDir`.
 - `core/file_server.rs` also serves `/<platform-segment>/<rest>` from
   `resources/platform`. That route is shared by every app and holds
@@ -281,14 +290,16 @@ local data, not source changes.
 
 1. Add an `async` handler in `src-tauri/src/handlers/commands.rs`.
 2. Register it in the `generate_handler!` list in `handler()`.
-3. Put business logic in `AppService` (or another service), not in the command.
+3. Put business logic in the service functions (`apps::` / `editor::`), not in
+   the command.
 4. Add a typed wrapper in `src/services/apps.ts` and call it with `await`.
 5. Run `cargo fmt`, `cargo test`, and `pnpm build`.
 
 ## Testing notes
 
-- Rust tests live in `src-tauri/src/core/file_server.rs` and
-  `src-tauri/src/services/apps.rs` and create temporary data
-  directories under the system temp directory. Clean up temp dirs in each test.
+- Rust tests live in `src-tauri/src/core/file_server.rs`,
+  `src-tauri/src/services/apps.rs` and `src-tauri/src/services/editor.rs` and
+  create temporary data directories under the system temp directory. Clean up
+  temp dirs in each test.
 - Host UI testing is currently manual via `pnpm tauri dev`; there is no test
   runner to add tests to yet.

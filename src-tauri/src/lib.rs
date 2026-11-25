@@ -6,8 +6,7 @@ use std::error::Error;
 
 use tauri::{Manager, Runtime, path::BaseDirectory};
 
-use core::{config::Config, ui_controller::UiController};
-use services::{apps::AppService, editor::EditorService};
+use core::{context::Context, ui_controller::UiController};
 
 pub fn run() {
     tauri::Builder::default()
@@ -24,26 +23,15 @@ pub fn run() {
 }
 
 fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn Error>> {
-    let config = Config::load(app.handle())?;
-    core::store::initialize_store(&config.data_dir)?;
-    let base_app_dir = app
-        .path()
-        .resolve("resources/base_app", BaseDirectory::Resource)?;
     app.path().resolve(
         core::file_server::PLATFORM_RESOURCE_PATH,
         BaseDirectory::Resource,
     )?;
-    let editor_service = EditorService::new(&config);
 
-    app.manage(AppService::new(
-        &config,
-        base_app_dir,
-        editor_service.clone(),
-    ));
-    app.manage(editor_service);
-    app.manage(UiController::new(app.handle().clone()));
-    app.manage(core::mcp_server::McpEndpoint::default());
+    let context = Context::load(app.handle(), UiController::new(app.handle().clone()))?;
+    core::store::initialize_store(context.data_dir())?;
+
+    app.manage(context);
     core::mcp_server::spawn(app.handle().clone());
-    app.manage(config);
     Ok(())
 }

@@ -23,9 +23,6 @@ pub(crate) async fn is_file(path: &Path) -> bool {
 }
 
 /// Recursively copies the contents of `source` into `target`.
-///
-/// The whole tree is copied on one blocking thread rather than one
-/// `spawn_blocking` hop per entry, as `tokio::fs` would do.
 pub(crate) async fn copy_dir_all(source: &Path, target: &Path) -> io::Result<()> {
     let source = source.to_path_buf();
     let target = target.to_path_buf();
@@ -62,9 +59,6 @@ fn copy_dir_all_blocking(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 /// Replaces `target` with a copy of `source`, leaving `source` untouched.
-///
-/// The copy is staged next to `target` so the swap is two renames in the same
-/// directory, and a failed swap restores the previous directory.
 pub(crate) async fn replace_dir(source: &Path, target: &Path) -> io::Result<()> {
     let (parent, name) = target.parent().zip(target.file_name()).ok_or_else(|| {
         io::Error::other(format!(
