@@ -1,8 +1,8 @@
 use rmcp::{
-    Json, ServerHandler,
+    Json,
     handler::server::wrapper::Parameters,
     schemars::{self, JsonSchema},
-    tool, tool_handler, tool_router,
+    tool, tool_router,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
@@ -13,6 +13,7 @@ use crate::{
         apps::{self, App, AppSortColumn},
         console::{self, ConsolePage},
         editor::{self, DirEntry, GrepResult, Session},
+        skills::{LoadedSkill, SkillSummary},
     },
 };
 
@@ -159,6 +160,13 @@ struct ReadConsoleParams {
     limit: Option<usize>,
 }
 
+/// Arguments for [`MicroappsServer::load_skill`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct LoadSkillParams {
+    /// Skill name or `SKILL.md` URI, as returned by `list_skills`.
+    skill: String,
+}
+
 /// Result of [`MicroappsServer::read_file`].
 #[derive(Debug, Serialize, JsonSchema)]
 struct FileContents {
@@ -206,7 +214,7 @@ impl<R: Runtime> MicroappsServer<R> {
     }
 
     /// Copies the managed context for a tool call.
-    fn context(&self) -> Result<Context, String> {
+    pub(crate) fn context(&self) -> Result<Context, String> {
         self.app
             .try_state::<Context>()
             .map(|context| context.inner().clone())
@@ -214,8 +222,36 @@ impl<R: Runtime> MicroappsServer<R> {
     }
 }
 
-#[tool_router]
+#[tool_router(vis = "pub(crate)")]
 impl<R: Runtime> MicroappsServer<R> {
+    /// Lists the agent skills served by the runtime.
+    #[tool(
+        description = "List agent skills served by the runtime. Native MCP \
+                       clients can also use `skills/list`. Load a skill with \
+                       `load_skill` before building or editing an app.",
+        annotations(title = "List skills", read_only_hint = true)
+    )]
+    async fn list_skills(&self) -> Result<Json<Vec<SkillSummary>>, String> {
+        let context = self.context()?;
+
+        context.skills().list().map(Json)
+    }
+
+    /// Loads a skill's instructions.
+    #[tool(
+        description = "Load an agent skill's `SKILL.md` by name or URI. Native \
+                       MCP clients can also read it through `resources/read`.",
+        annotations(title = "Load skill", read_only_hint = true)
+    )]
+    async fn load_skill(
+        &self,
+        Parameters(params): Parameters<LoadSkillParams>,
+    ) -> Result<Json<LoadedSkill>, String> {
+        let context = self.context()?;
+
+        context.skills().load(&params.skill).map(Json)
+    }
+
     /// Lists apps from the data store.
     #[tool(
         description = "List installed micro apps.",
@@ -545,13 +581,6 @@ impl<R: Runtime> MicroappsServer<R> {
     }
 }
 
-#[tool_handler(
-    name = "microapps",
-    version = "0.1.0",
-    instructions = "Manage self-contained micro apps stored by the microapps runtime."
-)]
-impl<R: Runtime> ServerHandler for MicroappsServer<R> {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,6 +605,8 @@ mod tests {
                 "grep",
                 "list_apps",
                 "list_dir",
+                "list_skills",
+                "load_skill",
                 "read_console",
                 "read_file",
                 "save_session",

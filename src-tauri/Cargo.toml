@@ -31,7 +31,7 @@ uuid = { version = "1", features = ["v4"] }
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
-rmcp = { version = "3", features = ["server", "schemars", "transport-streamable-http-server"] }
+rmcp = { version = "3", features = ["server", "schemars", "skills-fs", "transport-streamable-http-server"] }
 hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 
 

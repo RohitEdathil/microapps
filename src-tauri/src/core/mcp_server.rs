@@ -9,7 +9,18 @@ use hyper_util::{
 };
 use log::{info, warn};
 use rmcp::transport::streamable_http_server::{
-    StreamableHttpService, session::local::LocalSessionManager,
+    StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+};
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler,
+    model::{
+        GetSkillRequestParams, GetSkillResult, Implementation, ListResourcesResult,
+        ListSkillsResult, PaginatedRequestParams, ReadResourceDirectoryRequestParams,
+        ReadResourceDirectoryResult, ReadResourceRequestParams, ReadResourceResponse,
+        ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
+    tool_handler,
 };
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::net::TcpListener;
@@ -50,7 +61,7 @@ async fn serve<R: Runtime>(app: AppHandle<R>, address: &str) -> io::Result<()> {
     let mcp = StreamableHttpService::new(
         move || Ok(MicroappsServer::new(app.clone())),
         LocalSessionManager::default().into(),
-        Default::default(),
+        StreamableHttpServerConfig::default(),
     );
     let http = TowerToHyperService::new(mcp);
 
@@ -68,6 +79,115 @@ async fn serve<R: Runtime>(app: AppHandle<R>, address: &str) -> io::Result<()> {
             }
         });
     }
+}
+
+#[tool_handler(
+    name = "microapps",
+    version = "0.1.0",
+    instructions = "Manage self-contained micro apps stored by the microapps \
+                    runtime. Load the `building-micro-apps` skill before \
+                    creating or editing an app."
+)]
+impl<R: Runtime> ServerHandler for MicroappsServer<R> {
+    fn get_info(&self) -> ServerConfig {
+        let has_skills = self
+            .context()
+            .is_ok_and(|context| context.skills().catalog().is_some());
+        let capabilities = if has_skills {
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_skills_with_directory_read()
+                .build()
+        } else {
+            ServerCapabilities::builder().enable_tools().build()
+        };
+
+        ServerConfig::new(capabilities)
+            .with_server_info(Implementation::new("microapps", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "Manage self-contained micro apps stored by the microapps runtime. \
+                 Load the `building-micro-apps` skill before creating or editing an app.",
+            )
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        let context = self.context().map_err(internal)?;
+        let catalog = context
+            .skills()
+            .catalog()
+            .ok_or_else(|| internal("skills are unavailable".to_owned()))?;
+
+        Ok(catalog.list_skills())
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        let context = self.context().map_err(internal)?;
+        let catalog = context
+            .skills()
+            .catalog()
+            .ok_or_else(|| internal("skills are unavailable".to_owned()))?;
+
+        catalog.get_skill(&request.uri)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let context = self.context().map_err(internal)?;
+        let catalog = context
+            .skills()
+            .catalog()
+            .ok_or_else(|| internal("skills are unavailable".to_owned()))?;
+
+        Ok(ListResourcesResult::with_all_items(catalog.resources()))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let context = self.context().map_err(internal)?;
+        let catalog = context
+            .skills()
+            .catalog()
+            .ok_or_else(|| internal("skills are unavailable".to_owned()))?;
+
+        catalog
+            .read_resource(&request.uri)
+            .map(Into::into)
+            .ok_or_else(|| ErrorData::resource_not_found(request.uri, None))
+    }
+
+    async fn read_resource_directory(
+        &self,
+        request: ReadResourceDirectoryRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceDirectoryResult, ErrorData> {
+        let context = self.context().map_err(internal)?;
+        let catalog = context
+            .skills()
+            .catalog()
+            .ok_or_else(|| internal("skills are unavailable".to_owned()))?;
+
+        catalog.read_resource_directory(&request.uri)
+    }
+}
+
+/// Converts a service error into an MCP internal error.
+fn internal(message: String) -> ErrorData {
+    ErrorData::internal_error(message, None)
 }
 
 /// Builds the client URL, mapping unspecified addresses to loopback.

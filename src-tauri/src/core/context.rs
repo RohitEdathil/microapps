@@ -12,7 +12,10 @@ use super::{
     store::{APPS_DIRECTORY, SESSIONS_DIRECTORY},
     ui_controller::UiController,
 };
-use crate::services::console::ConsoleStore;
+use crate::services::{
+    console::ConsoleStore,
+    skills::{self, SkillStore},
+};
 
 /// Environment variable that overrides the data directory.
 const DATA_DIR_ENV: &str = "MICROAPPS_DATA_DIR";
@@ -29,25 +32,35 @@ pub struct Context {
     base_app_dir: PathBuf,
     mcp_endpoint: Arc<RwLock<Option<String>>>,
     console: ConsoleStore,
+    skills: SkillStore,
     ui: UiController,
 }
 
 impl Context {
-    /// Loads the data directory and base app template from the running app.
-    pub fn load<R: Runtime>(app: &AppHandle<R>, ui: UiController) -> tauri::Result<Self> {
+    /// Initializes the context from the running app.
+    pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Self> {
         let data_dir = match env::var_os(DATA_DIR_ENV) {
             Some(dir) => PathBuf::from(dir),
             None => app.path().app_data_dir()?,
         };
         let base_app_dir = app.path().resolve(BASE_APP_PATH, BaseDirectory::Resource)?;
+        let skills_dir = app
+            .path()
+            .resolve(skills::SKILLS_RESOURCE_PATH, BaseDirectory::Resource)?;
 
-        Ok(Self::new(data_dir, base_app_dir, ui))
+        Ok(Self::new(
+            data_dir,
+            base_app_dir,
+            SkillStore::from_dir(skills_dir),
+            UiController::new(app.clone()),
+        ))
     }
 
     /// Creates a context rooted at an explicit data directory.
     pub fn new(
         data_dir: impl Into<PathBuf>,
         base_app_dir: impl Into<PathBuf>,
+        skills: SkillStore,
         ui: UiController,
     ) -> Self {
         let data_dir = data_dir.into();
@@ -59,8 +72,23 @@ impl Context {
             data_dir,
             mcp_endpoint: Arc::new(RwLock::new(None)),
             console: ConsoleStore::default(),
+            skills,
             ui,
         }
+    }
+
+    /// Creates a test context with default skills and a no-op UI controller.
+    #[cfg(test)]
+    pub fn for_test(data_dir: impl Into<PathBuf>) -> Self {
+        let data_dir = data_dir.into();
+        let base_app_dir = data_dir.join("base_app");
+
+        Self::new(
+            data_dir,
+            base_app_dir,
+            SkillStore::default(),
+            UiController::default(),
+        )
     }
 
     /// Root directory of the data store.
@@ -93,6 +121,11 @@ impl Context {
         &self.console
     }
 
+    /// Agent skills loaded from the bundled resources.
+    pub fn skills(&self) -> &SkillStore {
+        &self.skills
+    }
+
     /// Publishes or clears the URL of the running MCP endpoint.
     pub(crate) fn set_mcp_endpoint(&self, url: Option<String>) {
         *self
@@ -117,11 +150,7 @@ mod tests {
     use super::*;
 
     fn context() -> Context {
-        Context::new(
-            PathBuf::from("data"),
-            PathBuf::from("base_app"),
-            UiController::default(),
-        )
+        Context::for_test(PathBuf::from("data"))
     }
 
     #[test]

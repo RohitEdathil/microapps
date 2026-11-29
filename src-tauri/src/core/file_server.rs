@@ -259,7 +259,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::{core::ui_controller::UiController, services::editor};
+    use crate::services::editor;
     use uuid::Uuid;
 
     const APP_ID: &str = "microapp:00000000-0000-0000-0000-000000000001";
@@ -274,7 +274,7 @@ mod tests {
     }
 
     fn context(data_dir: &Path) -> Context {
-        Context::new(data_dir, data_dir.join("base_app"), UiController::default())
+        Context::for_test(data_dir)
     }
 
     fn request(path: &str) -> Request<Vec<u8>> {

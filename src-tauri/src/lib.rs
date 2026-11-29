@@ -6,7 +6,7 @@ use std::error::Error;
 
 use tauri::{Manager, Runtime, path::BaseDirectory};
 
-use core::{context::Context, ui_controller::UiController};
+use core::context::Context;
 
 pub fn run() {
     tauri::Builder::default()
@@ -28,7 +28,7 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn Error>> {
         BaseDirectory::Resource,
     )?;
 
-    let context = Context::load(app.handle(), UiController::new(app.handle().clone()))?;
+    let context = Context::init(app.handle())?;
     core::store::initialize_store(context.data_dir())?;
 
     app.manage(context);

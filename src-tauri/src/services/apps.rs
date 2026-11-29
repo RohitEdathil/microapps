@@ -535,7 +535,7 @@ mod tests {
     use std::{fs as std_fs, path::PathBuf};
 
     use super::*;
-    use crate::core::{store::APPS_DIRECTORY, ui_controller::UiController};
+    use crate::core::store::APPS_DIRECTORY;
 
     fn temp_data_dir() -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -546,7 +546,7 @@ mod tests {
     }
 
     fn context(data_dir: &Path) -> Context {
-        Context::new(data_dir, data_dir.join("base_app"), UiController::default())
+        Context::for_test(data_dir)
     }
 
     fn write_base_app(base_app_dir: &Path) {

@@ -55,7 +55,7 @@ src/
 
 src-tauri/
 ├── resources/        Bundled runtime resources
-│   ├── instructions.md  Guidelines for agents building an app
+│   ├── skills/       Agent skills served over MCP
 │   ├── base_app/     Template copied into new apps
 │   └── platform/     Runtime assets served to every app under /platform
 └── src/
@@ -72,7 +72,9 @@ src-tauri/
     │   └── ui_controller.rs  Host UI refresh events
     ├── services/
     │   ├── apps.rs   app lifecycle functions: list/create/update/delete/load
-    │   └── editor.rs draft-session functions: read/write/grep/save
+    │   ├── console.rs  bounded per-app console buffers
+    │   ├── editor.rs draft-session functions: read/write/grep/save
+    │   └── skills.rs bundled skill catalog and list/load helpers
 ```
 
 `core/fs.rs` holds the filesystem primitives the service modules share — `is_dir`,
@@ -119,8 +121,8 @@ local data, not source changes.
   `refresh_list_page()` reloads the app list, `refresh_app(app_id)` reloads one
   app page, and `refresh_session` / `session_saved` target the edit window.
 - `UiController` is held as a field on `Context`, passed to `Context::new`, and
-  reached with `context.ui()`; it is not managed separately. `setup` passes
-  `UiController::new(app.handle().clone())`, while tests use
+  reached with `context.ui()`; it is not managed separately. `Context::init`
+  constructs it with `UiController::new(app.handle().clone())`, while tests use
   `UiController::default()` as a no-op.
 - Only the MCP tools call the refresh methods after successful mutations. Tauri
   commands are initiated by the host UI, which already refreshes itself.
@@ -151,13 +153,13 @@ local data, not source changes.
 
 - `lib.rs` registers the async `microapp://` protocol and manages `Context`
   state in `setup`.
-- `core/context.rs` defines `Context`, the sole state holder. `Context::load`
+- `core/context.rs` defines `Context`, the sole state holder. `Context::init`
   resolves the data directory (`MICROAPPS_DATA_DIR`, else the platform app data
-  directory) and the bundled base app template. `Context` holds the apps,
-  sessions and base-app directories, the published MCP endpoint URL and a
-  `UiController`; it is the only value registered with Tauri and is passed by
-  reference to every function in `apps.rs` and `editor.rs`. Add new shared paths
-  or state here.
+  directory), the bundled base app template and the skill catalog, then builds
+  the `UiController`. `Context` holds the apps, sessions and base-app
+  directories, the published MCP endpoint URL and a `UiController`; it is the
+  only value registered with Tauri and is passed by reference to every function
+  in `apps.rs` and `editor.rs`. Add new shared paths or state here.
 - `apps.rs` and `editor.rs` contain free `async` functions that take
   `ctx: &Context` as their first argument; they do not own state or methods.
 - All commands live in `handlers/commands.rs` and must be added to the
@@ -215,11 +217,15 @@ local data, not source changes.
 - Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
   `create_app`, `update_app` and `delete_app`, plus the draft session
   lifecycle: `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
-  `create_dir`, `list_dir`, `save_session` and `end_session`. Add new lifecycle
-  operations to both the service functions and `handlers/mcp.rs` so the
-  surfaces stay in sync, and call the `context.ui()` refresh methods so open
-  windows refresh. `apps::load`, `get_app_url` and `source_dir` remain internal
-  helpers.
+  `create_dir`, `list_dir`, `save_session` and `end_session`, and the skill
+  helpers `list_skills` and `load_skill`. Add new lifecycle operations to both
+  the service functions and `handlers/mcp.rs` so the surfaces stay in sync, and
+  call the `context.ui()` refresh methods so open windows refresh.
+  `apps::load`, `get_app_url` and `source_dir` remain internal helpers.
+- `MicroappsServer` and its tool handlers live in `handlers/mcp.rs`;
+  `core/mcp_server.rs` holds the `ServerHandler` impl, which declares
+  capabilities, server instructions and the native skills/resources methods.
+  Its tool router is `pub(crate)` so the handler impl can reach it.
 - The MCP handler holds an `AppHandle` and resolves the context with
   `try_state::<Context>()`, matching command DI. Manage `Context` before
   spawning the MCP server in `setup`.
@@ -274,7 +280,17 @@ local data, not source changes.
   agent-generated app code. Keep the bridge in sync with the host bridge in
   `src/services/bridge.ts`. The default banner is used when an app has no
   `src/banner.svg`.
-- `instructions.md` is the guideline document given to agents that build apps.
+- `skills` holds Agent Skills served over MCP. Each skill is a directory with a
+  `SKILL.md` carrying `name` and `description` frontmatter; nested skill
+  directories are supported. `services/skills.rs` loads the tree with rmcp's
+  `SkillCatalog` into a `SkillStore` on `Context`, and the MCP server serves it
+  through `skills/list`, `skills/get`, `resources/list`, `resources/read` and
+  `resources/directory/read`. The `list_skills` and `load_skill` tools expose
+  the same content to clients without native skill support.
+- The skills are the runtime's instructions for agents, so update the relevant
+  `SKILL.md` alongside any change they describe: MCP tools and their
+  descriptions, draft editing, app metadata, the base app template, platform
+  assets, the bridge, the CSP or sandbox, and the app card banner.
 
 ## Conventions
 
@@ -314,7 +330,9 @@ local data, not source changes.
 
 - Rust tests live in `src-tauri/src/core/file_server.rs`,
   `src-tauri/src/services/apps.rs` and `src-tauri/src/services/editor.rs` and
-  create temporary data directories under the system temp directory. Clean up
-  temp dirs in each test.
+  create temporary data directories under the system temp directory. Build
+  contexts with `Context::for_test(data_dir)`, which supplies the test base-app
+  path, default skills and a no-op UI controller. Clean up temp dirs in each
+  test.
 - Host UI testing is currently manual via `pnpm tauri dev`; there is no test
   runner to add tests to yet.

@@ -541,10 +541,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{
-        core::ui_controller::UiController,
-        services::apps::{APP_ID_PREFIX, delete},
-    };
+    use crate::services::apps::{APP_ID_PREFIX, delete};
     use uuid::Uuid;
 
     fn temp_data_dir() -> PathBuf {
@@ -556,7 +553,7 @@ mod tests {
     }
 
     fn context(data_dir: &Path) -> Context {
-        Context::new(data_dir, data_dir.join("base_app"), UiController::default())
+        Context::for_test(data_dir)
     }
 
     /// Creates an app directory with a source file and returns its id.

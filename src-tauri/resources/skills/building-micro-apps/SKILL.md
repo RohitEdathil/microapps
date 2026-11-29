@@ -1,0 +1,107 @@
+---
+name: building-micro-apps
+description: Build and edit self-contained micro apps through the microapps MCP tools, including the draft editing workflow, app conventions, and sandbox constraints.
+---
+
+# Building a micro app
+
+You build micro apps through the runtime's MCP tools. Never read or write app
+files directly on disk. Every change happens in a draft, so open one with
+`start_session` before your first edit.
+
+## Workflow
+
+1. **Find or create the app.** `list_apps` to avoid duplicates, then reuse an
+   `app_id` or `create_app`. App ids look like `microapp:<uuid>` and cannot be
+   renamed.
+2. **Open a session.** `start_session` with the app id.
+3. **Inspect.** `list_dir`, `read_file`, and `grep` before changing anything.
+4. **Edit.** Use `edit_file` for existing files, `write_file` for new files, and
+   `create_dir` for new folders. Each change reloads the draft window.
+5. **Check the console.** `read_console` after edits, fix what it reports, and
+   repeat.
+6. **Save and finish.** `save_session` publishes the draft; `end_session` when
+   done.
+
+Re-read a file before editing it again; contents may have changed since you last
+looked.
+
+## App conventions
+
+- Paths are relative to the app root, where `index.html` lives: `styles.css` or
+  `assets/logo.svg`. A leading `/`, `..`, `:`, `\`, or control characters are
+  rejected.
+- Only UTF-8 text can be written, so every asset must be text: SVG, HTML, CSS,
+  JS, or JSON.
+- `create_app` provides a working `index.html`, `app.js`, and `styles.css`.
+  There is no build step; files are served as written.
+- Reference the app's own files relatively (`./styles.css`) and runtime files
+  with their `/platform/...` URL.
+- The app's name and description are not draft files; set them with `update_app`.
+
+## App card banner
+
+The host shows a default banner when the app has no `banner.svg`. Create one so
+the app is easy to recognize.
+
+- Save it as `banner.svg`, authored as SVG markup.
+- Use a wide illustration, around 8:3. The host crops to fit, so keep important
+  details near the center.
+- The banner appears on the card after `save_session`; while editing, preview it
+  from your own UI with `./banner.svg`.
+
+## Host communication
+
+Load the platform bridge before your own scripts:
+
+```html
+<script src="/platform/scripts/bridge.js" defer></script>
+<script src="./app.js" defer></script>
+```
+
+```js
+const app = await window.microapps.ready;
+
+console.log(app?.name, app?.description);
+```
+
+- `window.microapps.ready` resolves with the app metadata (`id`, `name`,
+  `description`) or `null` outside the runtime. Guard for `null`.
+- With the bridge loaded, `console` output and uncaught errors reach
+  `read_console` while you edit. Never create or copy `bridge.js` into the app.
+- Never call `window.parent.postMessage` or listen for `microapps:*` messages
+  yourself. The bridge owns the handshake. Platform files cannot be written by
+  the editing tools.
+
+## Sandbox and CSP constraints
+
+The app runs in an iframe with `sandbox="allow-scripts"`, so it has an opaque
+origin and is untrusted. A strict Content Security Policy is applied to every
+response.
+
+- **No network.** `fetch`, `XMLHttpRequest`, WebSockets, remote scripts, styles,
+  fonts, and images are blocked. Bundle every asset.
+- **No inline scripts.** Use external `.js` files only. Inline `<script>` blocks
+  and `onclick="..."`-style attributes are blocked. Inline CSS and `<style>`
+  blocks are allowed.
+- **No `eval` or `new Function`.**
+- **No forms, popups, downloads, or top-level navigation.**
+- **No storage.** `localStorage`, `sessionStorage`, `IndexedDB`, and cookies are
+  unavailable with an opaque origin. Keep state in memory.
+- **No Tauri APIs** and no access to the host DOM or host storage. Do not try to
+  escape the sandbox.
+- Data URLs are allowed for images, so small inline images are an option.
+
+## Checklist
+
+Before saving, confirm:
+
+- [ ] `index.html` loads `/platform/scripts/bridge.js` before app code.
+- [ ] App name and description were set with `update_app`.
+- [ ] A custom `banner.svg` was created as text.
+- [ ] The app reads metadata through `window.microapps.ready` and handles
+      `null`.
+- [ ] Every asset is local to the app, a `/platform/...` URL, or a data URL.
+- [ ] There is no network access, storage, popup, form, or navigation.
+- [ ] No inline scripts, `eval`, or Tauri APIs are used.
+- [ ] `read_console` shows no errors, and `save_session` succeeded.
