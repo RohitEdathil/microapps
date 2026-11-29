@@ -186,7 +186,22 @@ local data, not source changes.
   open and does not emit UI events; the MCP tool refreshes the list and the
   app.
 - Deleting an app deletes its session directory too, so a draft is never left
-  behind: `apps::delete` calls `editor::discard_session` with the same context.
+  behind: `apps::delete` calls `editor::end_session` with the same context.
+
+### Console capture
+
+- `resources/platform/scripts/bridge.js` wraps `console` and reports events to
+  the host as `microapps:console`; it also reports uncaught errors and
+  unhandled rejections.
+- `src/services/console.ts` validates and batches those messages. The bridge
+  owns a `ConsoleReporter` only when constructed with `reportConsole`, which
+  `SessionPage` enables through `AppView`; live app windows never feed the
+  buffer.
+- `services/console.rs` keeps a bounded per-app buffer on `Context`. It is cleared
+  when a session starts or ends and when an app is deleted.
+- The `read_console` MCP tool reads events newer than a Unix millisecond
+  timestamp and reports the buffer's oldest and newest timestamps. Capture
+  depends on the app loading the platform bridge.
 
 ### In-process MCP server
 

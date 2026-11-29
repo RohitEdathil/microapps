@@ -68,6 +68,7 @@ function SessionPage({ appId }: PageProps) {
         errorTitle="Couldn’t load this session"
         loadingLabel="Loading session…"
         frameKey={frameKey}
+        reportConsole
       />
     </div>
   );

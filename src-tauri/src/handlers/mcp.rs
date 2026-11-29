@@ -11,6 +11,7 @@ use crate::{
     core::{context::Context, windows},
     services::{
         apps::{self, App, AppSortColumn},
+        console::{self, ConsolePage},
         editor::{self, DirEntry, GrepResult, Session},
     },
 };
@@ -142,6 +143,20 @@ struct GrepParams {
     paths: Vec<String>,
     /// Regular expression matched against each line.
     pattern: String,
+}
+
+/// Arguments for [`MicroappsServer::read_console`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReadConsoleParams {
+    /// Id of the app being edited, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Only return events newer than this Unix millisecond timestamp. Defaults
+    /// to 0.
+    #[serde(default)]
+    after: u64,
+    /// Maximum events to return. Defaults to 100 and is capped at 2000.
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 /// Result of [`MicroappsServer::read_file`].
@@ -368,6 +383,26 @@ impl<R: Runtime> MicroappsServer<R> {
         .map_err(|error| error.to_string())
     }
 
+    /// Reads console output from the app being edited.
+    #[tool(
+        description = "Read console output and uncaught errors from the app \
+                       running in its edit session. Returns up to `limit` \
+                       events newer than the `after` Unix millisecond \
+                       timestamp, plus the oldest and newest timestamps \
+                       currently buffered. The buffer keeps the latest 2000 \
+                       events per session.",
+        annotations(title = "Read console", read_only_hint = true)
+    )]
+    async fn read_console(
+        &self,
+        Parameters(params): Parameters<ReadConsoleParams>,
+    ) -> Result<Json<ConsolePage>, String> {
+        console::read(&self.context()?, &params.app_id, params.after, params.limit)
+            .await
+            .map(Json)
+            .map_err(|error| error.to_string())
+    }
+
     /// Replaces a string in a file being edited.
     #[tool(
         description = "Replace an exact string in a UTF-8 text file of the app \
@@ -541,6 +576,7 @@ mod tests {
                 "grep",
                 "list_apps",
                 "list_dir",
+                "read_console",
                 "read_file",
                 "save_session",
                 "start_session",

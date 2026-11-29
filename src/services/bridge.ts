@@ -1,50 +1,64 @@
 import type { App } from "./apps";
+import { ConsoleReporter, parseConsoleEvent } from "./console";
 
 /** Messages the host sends to the app. */
 type HostMessage = { type: "microapps:init"; app: App };
 
+/** Options for [`AppBridge`]. */
+export interface AppBridgeOptions {
+  /** Metadata sent to the app once it is ready. */
+  app: App;
+  /** Iframe the app runs in. */
+  frame: HTMLIFrameElement;
+  /** Buffers console events for the app's edit session when true. */
+  reportConsole?: boolean;
+}
+
 const READY_MESSAGE = "microapps:ready";
 const INIT_MESSAGE = "microapps:init";
+const CONSOLE_MESSAGE = "microapps:console";
 
-/**
- * Host side of the `postMessage` bridge with a single app iframe.
- *
- * Create the bridge before the iframe exists so an early
- * `microapps:ready` from the app can never be missed. The app is untrusted:
- * messages are accepted only when they come from the attached iframe.
- */
+/** Host-side `postMessage` bridge for one app iframe. */
 export class AppBridge {
-  private frame: HTMLIFrameElement | null = null;
-  private app: App | null = null;
+  private readonly app: App;
+  private readonly frame: HTMLIFrameElement;
+  private readonly reporter: ConsoleReporter | null;
 
-  constructor() {
+  constructor(options: AppBridgeOptions) {
+    this.app = options.app;
+    this.frame = options.frame;
+    this.reporter = options.reportConsole
+      ? new ConsoleReporter(options.app.id)
+      : null;
+
     window.addEventListener("message", this.onMessage);
-  }
-
-  /** Attaches the iframe the app runs in. Pass `null` when it unmounts. */
-  attach(frame: HTMLIFrameElement | null) {
-    this.frame = frame;
-  }
-
-  /** Sets the metadata sent to the app once the app is ready. */
-  setApp(app: App | null) {
-    this.app = app;
   }
 
   /** Stops listening for messages from the app. */
   dispose() {
     window.removeEventListener("message", this.onMessage);
-    this.frame = null;
-    this.app = null;
+
+    if (this.reporter) {
+      void this.reporter.dispose();
+    }
   }
 
   private readonly onMessage = (event: MessageEvent) => {
-    if (!this.frame || event.source !== this.frame.contentWindow) {
+    if (event.source !== this.frame.contentWindow) {
       return;
     }
 
-    const message = event.data as { type?: unknown } | null;
-    if (message?.type !== READY_MESSAGE || !this.app) {
+    const message = event.data as { type?: unknown; event?: unknown } | null;
+
+    if (message?.type === CONSOLE_MESSAGE) {
+      const consoleEvent = parseConsoleEvent(message.event);
+      if (consoleEvent) {
+        this.reporter?.push(consoleEvent);
+      }
+      return;
+    }
+
+    if (message?.type !== READY_MESSAGE) {
       return;
     }
 
@@ -52,6 +66,6 @@ export class AppBridge {
   };
 
   private send(message: HostMessage) {
-    this.frame?.contentWindow?.postMessage(message, "*");
+    this.frame.contentWindow?.postMessage(message, "*");
   }
 }

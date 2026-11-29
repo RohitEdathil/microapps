@@ -3,6 +3,7 @@ use tauri::{AppHandle, Runtime, State, ipc::Invoke};
 use crate::core::{context::Context, windows};
 use crate::services::{
     apps::{self, App, AppSortColumn, LoadedApp},
+    console::{self, ConsoleEventInput},
     editor::{self, Session},
 };
 
@@ -14,6 +15,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         open_app_window,
         load_session,
         save_session,
+        report_console_events,
         create_app,
         update_app,
         delete_app,
@@ -124,6 +126,18 @@ pub async fn save_session(app_id: String, context: State<'_, Context>) -> Result
     context.ui().refresh_list_page();
 
     Ok(session)
+}
+
+/// Tauri command that buffers console events from an open edit session.
+#[tauri::command]
+pub async fn report_console_events(
+    app_id: String,
+    events: Vec<ConsoleEventInput>,
+    context: State<'_, Context>,
+) -> Result<(), String> {
+    console::report(context.inner(), &app_id, events).await;
+
+    Ok(())
 }
 
 /// Tauri command that returns the MCP endpoint URL, if listening.

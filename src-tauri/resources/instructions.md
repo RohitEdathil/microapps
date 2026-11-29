@@ -66,6 +66,9 @@ console.log(app.name, app.description);
 
 - `window.microapps.ready` resolves with the app metadata (`id`, `name`,
   `description`).
+- The bridge also reports `console` output and uncaught errors to the host, so
+  `read_console` can show them while you edit. Keep the bridge loaded for this
+  to work.
 - When the page is opened outside the runtime, platform files are not served,
   so `window.microapps` may be undefined. Guard access if you support plain
   browser previews.
@@ -135,9 +138,17 @@ live app never renders a half-written file:
    occurrence), so prefer it over rewriting a whole file with `write_file`.
    `grep` searches file contents by regex and reports path, line and column;
    pass `paths` to narrow it to files or directories.
-3. `save_session` publishes your changes to the running app. You can keep
+3. `read_console` reads `console` output and uncaught errors from the app
+   running in the edit window. It returns up to `limit` events (default 100)
+   newer than the `after` Unix millisecond timestamp, along with the oldest and
+   newest timestamps currently buffered. The buffer keeps the latest 2000
+   events. Pass the previous `newest_timestamp` as `after` to fetch only new
+   output. The window reloads when files change, so errors from the reloaded
+   draft appear here. Capture requires the app to load
+   `/platform/scripts/bridge.js`.
+4. `save_session` publishes your changes to the running app. You can keep
    editing and save again.
-4. `end_session` stops editing and discards anything you did not save.
+5. `end_session` stops editing and discards anything you did not save.
 
 An app can be edited once at a time: starting again replaces any unsaved
 changes, so save before you restart.

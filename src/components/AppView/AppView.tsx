@@ -19,6 +19,8 @@ interface AppViewProps {
   loadingLabel: string;
   /** Remounts the iframe when changed. */
   frameKey?: number;
+  /** Buffers console events for the app's edit session. */
+  reportConsole?: boolean;
 }
 
 /** Sandboxed view of an app's source. */
@@ -29,33 +31,30 @@ function AppView({
   errorTitle,
   loadingLabel,
   frameKey = 0,
+  reportConsole = false,
 }: AppViewProps) {
   const [frameLoaded, setFrameLoaded] = useState(false);
   const bridgeRef = useRef<AppBridge | null>(null);
 
-  // Create the bridge before the iframe exists.
-  useEffect(() => {
-    const bridge = new AppBridge();
-    bridgeRef.current = bridge;
-
-    return () => {
-      bridge.dispose();
+  // The bridge lives with the iframe and listens before its scripts run.
+  const attachFrame = useCallback(
+    (frame: HTMLIFrameElement | null) => {
+      bridgeRef.current?.dispose();
       bridgeRef.current = null;
-    };
-  }, []);
 
-  useEffect(() => {
-    bridgeRef.current?.setApp(app);
-  }, [app]);
+      if (!frame || !app) {
+        return;
+      }
+
+      bridgeRef.current = new AppBridge({ app, frame, reportConsole });
+    },
+    [app, reportConsole],
+  );
 
   // Reset the overlay when the iframe remounts.
   useEffect(() => {
     setFrameLoaded(false);
   }, [sourceUrl, frameKey]);
-
-  const attachFrame = useCallback((frame: HTMLIFrameElement | null) => {
-    bridgeRef.current?.attach(frame);
-  }, []);
 
   if (error) {
     return (

@@ -12,6 +12,7 @@ use super::{
     store::{APPS_DIRECTORY, SESSIONS_DIRECTORY},
     ui_controller::UiController,
 };
+use crate::services::console::ConsoleStore;
 
 /// Environment variable that overrides the data directory.
 const DATA_DIR_ENV: &str = "MICROAPPS_DATA_DIR";
@@ -27,6 +28,7 @@ pub struct Context {
     sessions_dir: PathBuf,
     base_app_dir: PathBuf,
     mcp_endpoint: Arc<RwLock<Option<String>>>,
+    console: ConsoleStore,
     ui: UiController,
 }
 
@@ -56,6 +58,7 @@ impl Context {
             base_app_dir: base_app_dir.into(),
             data_dir,
             mcp_endpoint: Arc::new(RwLock::new(None)),
+            console: ConsoleStore::default(),
             ui,
         }
     }
@@ -83,6 +86,11 @@ impl Context {
     /// Controller that refreshes the host UI.
     pub fn ui(&self) -> &UiController {
         &self.ui
+    }
+
+    /// Console output captured from open edit sessions.
+    pub fn console(&self) -> &ConsoleStore {
+        &self.console
     }
 
     /// Publishes or clears the URL of the running MCP endpoint.

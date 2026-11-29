@@ -279,7 +279,7 @@ pub async fn delete(ctx: &Context, id: &str) -> io::Result<()> {
 
     fs::remove_dir_all(app_path).await?;
 
-    if let Err(error) = super::editor::discard_session(ctx, id).await {
+    if let Err(error) = super::editor::end_session(ctx, id).await {
         warn!("failed to remove the draft session for app `{id}`: {error}");
     }
 

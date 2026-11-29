@@ -113,6 +113,8 @@ pub async fn start_session(ctx: &Context, app_id: &str) -> io::Result<Session> {
         return Err(error);
     }
 
+    ctx.console().clear(app_id);
+
     Ok(Session {
         app_id: app_id.to_owned(),
         source_url: file_server::build_session_url(app_id),
@@ -401,29 +403,19 @@ pub async fn save(ctx: &Context, app_id: &str) -> io::Result<Session> {
     })
 }
 
-/// Ends a session and deletes its draft.
+/// Ends a session and deletes its draft, if any.
 pub async fn end_session(ctx: &Context, app_id: &str) -> io::Result<()> {
     let session_root = session_dir(ctx, app_id)?;
 
-    if !is_dir(&session_root).await {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("app `{app_id}` is not being edited"),
-        ));
-    }
-
-    fs::remove_dir_all(session_root).await
-}
-
-/// Deletes an app's draft session, if any.
-pub async fn discard_session(ctx: &Context, app_id: &str) -> io::Result<()> {
-    let session_root = session_dir(ctx, app_id)?;
-
     match fs::remove_dir_all(&session_root).await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
+
+    ctx.console().clear(app_id);
+
+    Ok(())
 }
 
 /// Draft source directory served by the protocol.
@@ -1006,8 +998,8 @@ mod tests {
 
         assert!(!data_dir.join("sessions").join(&app_id).exists());
         assert!(
-            tauri::async_runtime::block_on(end_session(&ctx, &app_id)).is_err(),
-            "ending a closed session reports it is not open"
+            tauri::async_runtime::block_on(end_session(&ctx, &app_id)).is_ok(),
+            "ending a closed session is a no-op"
         );
         assert_eq!(
             read(
