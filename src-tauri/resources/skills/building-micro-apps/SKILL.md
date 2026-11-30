@@ -73,6 +73,12 @@ console.log(app?.name, app?.description);
   yourself. The bridge owns the handshake. Platform files cannot be written by
   the editing tools.
 
+## Platform capabilities
+
+The runtime adds optional capabilities beyond the base bridge. If the app needs
+one, load its skill first: `app-databases` covers durable SQLite storage,
+migrations and the related development tools.
+
 ## Sandbox and CSP constraints
 
 The app runs in an iframe with `sandbox="allow-scripts"`, so it has an opaque
@@ -86,8 +92,9 @@ response.
   blocks are allowed.
 - **No `eval` or `new Function`.**
 - **No forms, popups, downloads, or top-level navigation.**
-- **No storage.** `localStorage`, `sessionStorage`, `IndexedDB`, and cookies are
-  unavailable with an opaque origin. Keep state in memory.
+- **No browser storage.** `localStorage`, `sessionStorage`, `IndexedDB`, and
+  cookies are unavailable with an opaque origin. Keep state in memory, or use
+  the optional app database API when data must persist.
 - **No Tauri APIs** and no access to the host DOM or host storage. Do not try to
   escape the sandbox.
 - Data URLs are allowed for images, so small inline images are an option.
@@ -102,6 +109,8 @@ Before saving, confirm:
 - [ ] The app reads metadata through `window.microapps.ready` and handles
       `null`.
 - [ ] Every asset is local to the app, a `/platform/...` URL, or a data URL.
-- [ ] There is no network access, storage, popup, form, or navigation.
+- [ ] If the app persists data, it loads `database.js`, initializes migrations,
+      and uses parameterized queries.
+- [ ] There is no network access, browser storage, popup, form, or navigation.
 - [ ] No inline scripts, `eval`, or Tauri APIs are used.
 - [ ] `read_console` shows no errors, and `save_session` succeeded.

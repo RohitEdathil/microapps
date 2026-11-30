@@ -1,49 +1,57 @@
-/**
- * microapps host bridge.
- *
- * READ-ONLY: this file is provided by the runtime. Do not edit, rename, move
- * or delete it. The runtime may replace it when the app is upgraded.
- *
- * Load it before the app's own scripts, then wait for the host:
- *
- *   const app = await window.microapps.ready;
- */
+/** microapps host bridge; load before app scripts. */
 (function () {
   "use strict";
 
-  // --- Protocol ---------------------------------------------------------
+  // Protocol
 
   const READY_MESSAGE = "microapps:ready";
   const INIT_MESSAGE = "microapps:init";
   const CONSOLE_MESSAGE = "microapps:console";
+  const REQUEST_MESSAGE = "microapps:request";
+  const RESPONSE_MESSAGE = "microapps:response";
+  const ERROR_MESSAGE = "microapps:error";
 
   const MAX_MESSAGE_LENGTH = 8000;
   const MAX_ARGUMENTS = 20;
   const CONSOLE_LEVELS = ["debug", "info", "log", "warn", "error"];
 
-  /**
-   * Metadata the host sends when it connects.
-   *
-   * @typedef {object} Microapp
-   * @property {string} id
-   * @property {string} name
-   * @property {string} description
-   */
+  const isRuntime = window.parent !== window;
+  const pending = new Map();
+  let nextRequestId = 0;
+
+  /** @typedef {{ id: string, name: string, description: string }} Microapp */
 
   function postToHost(message) {
     window.parent.postMessage(message, "*");
   }
 
-  // --- Handshake --------------------------------------------------------
+  // Host requests
+
+  function request(method, params) {
+    if (!isRuntime) {
+      return Promise.reject(
+        new Error("Host requests require the microapps runtime."),
+      );
+    }
+
+    return new Promise((resolve, reject) => {
+      const id = `request-${++nextRequestId}`;
+      pending.set(id, { resolve, reject });
+
+      try {
+        postToHost({ type: REQUEST_MESSAGE, id, method, params });
+      } catch (error) {
+        pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  // Handshake
 
   let resolveReady;
 
-  /**
-   * Resolves with the app metadata, or `null` when the page is opened outside
-   * the runtime.
-   *
-   * @type {Promise<Microapp | null>}
-   */
+  /** @type {Promise<Microapp | null>} App metadata, or `null` outside the runtime. */
   const ready = new Promise((resolve) => {
     resolveReady = resolve;
   });
@@ -59,16 +67,37 @@
     }
 
     const message = event.data;
-    if (!message || message.type !== INIT_MESSAGE) {
+
+    if (message?.type === INIT_MESSAGE) {
+      resolveReady(message.app ?? null);
       return;
     }
 
-    resolveReady(message.app ?? null);
+    if (
+      !message ||
+      typeof message.id !== "string" ||
+      (message.type !== RESPONSE_MESSAGE && message.type !== ERROR_MESSAGE)
+    ) {
+      return;
+    }
+
+    const entry = pending.get(message.id);
+    if (!entry) {
+      return;
+    }
+
+    pending.delete(message.id);
+
+    if (message.type === ERROR_MESSAGE) {
+      entry.reject(new Error(String(message.error || "Host request failed.")));
+    } else {
+      entry.resolve(message.result);
+    }
   }
 
   window.addEventListener("message", onMessage);
 
-  // --- Console capture --------------------------------------------------
+  // Console capture
 
   function formatValue(value, depth = 0, seen = new WeakSet()) {
     if (typeof value === "string") {
@@ -175,11 +204,16 @@
     });
   }
 
-  // --- Public API -------------------------------------------------------
+  // Public API
 
   window.microapps = Object.freeze({ ready });
 
-  // --- Bootstrap --------------------------------------------------------
+  // Internal channel for runtime platform scripts loaded after this one.
+  Object.defineProperty(window, "__microappsHost", {
+    value: Object.freeze({ isRuntime, request }),
+  });
+
+  // Bootstrap
 
   if (window.parent === window) {
     // Opened outside the runtime (for example, a plain browser preview).
@@ -187,8 +221,7 @@
     return;
   }
 
-  // Announce early, and again once the page has fully loaded, in case the
-  // host attached its listener after this script ran.
+  // Announce now and after load in case the host attached late.
   announceReady();
   window.addEventListener("load", announceReady, { once: true });
   installConsoleCapture();

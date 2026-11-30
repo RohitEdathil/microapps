@@ -33,6 +33,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 rmcp = { version = "3", features = ["server", "schemars", "skills-fs", "transport-streamable-http-server"] }
 hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -4,6 +4,7 @@ use crate::core::{context::Context, windows};
 use crate::services::{
     apps::{self, App, AppSortColumn, LoadedApp},
     console::{self, ConsoleEventInput},
+    database::{self, MigrationResult, QueryInput, QueryResult},
     editor::{self, Session},
 };
 
@@ -16,6 +17,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         load_session,
         save_session,
         report_console_events,
+        init_database,
+        run_queries,
         create_app,
         update_app,
         delete_app,
@@ -138,6 +141,44 @@ pub async fn report_console_events(
     console::report(context.inner(), &app_id, events).await;
 
     Ok(())
+}
+
+/// Tauri command that applies database migrations not run yet.
+#[tauri::command]
+pub async fn init_database(
+    app_id: String,
+    session: Option<bool>,
+    migrations: Vec<String>,
+    context: State<'_, Context>,
+) -> Result<MigrationResult, String> {
+    database::init(
+        context.inner(),
+        &app_id,
+        session.unwrap_or(false),
+        &migrations,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Tauri command that runs SQL statements against an app's database.
+#[tauri::command]
+pub async fn run_queries(
+    app_id: String,
+    session: Option<bool>,
+    queries: Vec<QueryInput>,
+    transaction: Option<bool>,
+    context: State<'_, Context>,
+) -> Result<Vec<QueryResult>, String> {
+    database::run_queries(
+        context.inner(),
+        &app_id,
+        session.unwrap_or(false),
+        queries,
+        transaction.unwrap_or(true),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Tauri command that returns the MCP endpoint URL, if listening.

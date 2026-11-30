@@ -73,6 +73,7 @@ src-tauri/
     ├── services/
     │   ├── apps.rs   app lifecycle functions: list/create/update/delete/load
     │   ├── console.rs  bounded per-app console buffers
+    │   ├── database.rs optional per-app SQLite databases and migrations
     │   ├── editor.rs draft-session functions: read/write/grep/save
     │   └── skills.rs bundled skill catalog and list/load helpers
 ```
@@ -87,12 +88,14 @@ Data store layout:
 ```
 <data-dir>/apps/<app-id>/
 ├── metadata.json
+├── database.sqlite  optional app database
 └── src/
     ├── index.html
     ├── app.js
     └── styles.css
 
 <data-dir>/sessions/<app-id>/
+├── database.sqlite  fresh database for the session
 └── src/            copy of an open session's draft
 ```
 
@@ -190,15 +193,39 @@ local data, not source changes.
 - Deleting an app deletes its session directory too, so a draft is never left
   behind: `apps::delete` calls `editor::end_session` with the same context.
 
+### App databases
+
+- `services/database.rs` owns an optional SQLite database per app. The file is
+  `<data-dir>/apps/<app-id>/database.sqlite`, outside `src/`, so the protocol
+  never serves it. `rusqlite` is used through `spawn_blocking`.
+- `init` records each migration's ordered id and checksum in
+  `_microapps_migrations`, runs only new ones, and rejects modified, removed or
+  reordered histories. `run_queries` executes parameterized statements in one
+  transaction by default and returns `columns`, `rows`, `rows_affected` and
+  `last_insert_rowid` per statement.
+- An edit session uses `<data-dir>/sessions/<app-id>/database.sqlite`, a fresh
+  database created when the session starts. `editor::save` never copies it over
+  the app's database: the app applies new migrations to its own database when
+  it next runs, and ending the session discards the draft database.
+- `resources/platform/scripts/database.js` is optional and exposes
+  `window.microappsDatabase`. It sends `database.*` requests through the
+  bridge's generic request channel; `src/services/bridge.ts` dispatches them
+  through `src/services/database.ts` to the `init_database` and `run_queries`
+  commands. `AppView` marks session frames with `editSession` so they target
+  the session database.
+- The `run_queries` MCP tool runs a batch in one transaction by default, and
+  `delete_database` removes a database. Both target the session database by
+  default; `live: true` targets the app's database and requires explicit user
+  consent.
+
 ### Console capture
 
 - `resources/platform/scripts/bridge.js` wraps `console` and reports events to
   the host as `microapps:console`; it also reports uncaught errors and
   unhandled rejections.
 - `src/services/console.ts` validates and batches those messages. The bridge
-  owns a `ConsoleReporter` only when constructed with `reportConsole`, which
-  `SessionPage` enables through `AppView`; live app windows never feed the
-  buffer.
+  owns a `ConsoleReporter` only in edit mode, which `SessionPage` enables via
+  `AppView`'s `editSession` prop; live app windows never feed the buffer.
 - `services/console.rs` keeps a bounded per-app buffer on `Context`. It is cleared
   when a session starts or ends and when an app is deleted.
 - The `read_console` MCP tool reads events newer than a Unix millisecond
@@ -215,11 +242,12 @@ local data, not source changes.
 - The server is loopback-only by default. Do not bind it to a public interface
   or disable rmcp's DNS-rebinding host validation without being asked.
 - Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
-  `create_app`, `update_app` and `delete_app`, plus the draft session
-  lifecycle: `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
-  `create_dir`, `list_dir`, `save_session` and `end_session`, and the skill
-  helpers `list_skills` and `load_skill`. Add new lifecycle operations to both
-  the service functions and `handlers/mcp.rs` so the surfaces stay in sync, and
+  `create_app`, `update_app` and `delete_app`, the draft session lifecycle:
+  `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
+  `create_dir`, `list_dir`, `save_session` and `end_session`, the database
+  helpers `run_queries` and `delete_database`, and the skill helpers
+  `list_skills` and `load_skill`. Add new lifecycle operations to both the
+  service functions and `handlers/mcp.rs` so the surfaces stay in sync, and
   call the `context.ui()` refresh methods so open windows refresh.
   `apps::load`, `get_app_url` and `source_dir` remain internal helpers.
 - `MicroappsServer` and its tool handlers live in `handlers/mcp.rs`;
@@ -248,8 +276,9 @@ local data, not source changes.
   to `tower_http::services::ServeDir`.
 - `core/file_server.rs` also serves `/<platform-segment>/<rest>` from
   `resources/platform`. That route is shared by every app and holds
-  runtime-owned assets such as `scripts/bridge.js`. Apps reference them with
-  root-relative URLs; keep platform assets out of app `src/` directories.
+  runtime-owned assets such as `scripts/bridge.js` and `scripts/database.js`.
+  Apps reference them with root-relative URLs; keep platform assets out of app
+  `src/` directories.
 - `ServeDir` handles traversal rejection, `index.html`, MIME types, ranges and
   conditional requests. Symlink containment is deliberately not checked:
   app files are created by the runtime. Do not reintroduce canonicalization
@@ -260,10 +289,12 @@ local data, not source changes.
 - `AppPage.tsx` uses `sandbox="allow-scripts"` only. Do not add
   `allow-same-origin`, host permissions, or relax the CSP.
 - The bridge is a `postMessage` handshake: `microapps:ready` from the app and
-  `microapps:init` with the app metadata in reply. It lives in
-  `src/services/bridge.ts`; `AppPage.tsx` only wires the iframe and app
-  metadata to it. Incoming messages are trusted only when
-  `event.source === iframe.contentWindow`.
+  `microapps:init` with the app metadata in reply. Platform capabilities call
+  the host with `microapps:request` (`<namespace>.<method>`) and receive
+  `microapps:response` or `microapps:error`; handlers are keyed by namespace in
+  `src/services/bridge.ts`. It lives in `src/services/bridge.ts`; `AppPage.tsx`
+  only wires the iframe and app metadata to it. Incoming messages are trusted
+  only when `event.source === iframe.contentWindow`.
 
 ### Runtime resources
 
@@ -275,22 +306,24 @@ local data, not source changes.
   is created. It contains `metadata.json` and the `src/` skeleton, without a
   banner.
 - `platform` holds runtime-owned assets shared by every app, such as
-  `scripts/bridge.js` and `svg/default_banner.svg`. They are served by
-  `core/file_server.rs` under `/platform/`, so they never live alongside
-  agent-generated app code. Keep the bridge in sync with the host bridge in
-  `src/services/bridge.ts`. The default banner is used when an app has no
-  `src/banner.svg`.
+  `scripts/bridge.js`, `scripts/database.js` and `svg/default_banner.svg`. They
+  are served by `core/file_server.rs` under `/platform/`, so they never live
+  alongside agent-generated app code. Keep the bridge in sync with the host
+  bridge in `src/services/bridge.ts`. The default banner is used when an app
+  has no `src/banner.svg`.
 - `skills` holds Agent Skills served over MCP. Each skill is a directory with a
   `SKILL.md` carrying `name` and `description` frontmatter; nested skill
   directories are supported. `services/skills.rs` loads the tree with rmcp's
   `SkillCatalog` into a `SkillStore` on `Context`, and the MCP server serves it
   through `skills/list`, `skills/get`, `resources/list`, `resources/read` and
   `resources/directory/read`. The `list_skills` and `load_skill` tools expose
-  the same content to clients without native skill support.
+  the same content to clients without native skill support. `building-micro-apps`
+  is the main workflow; `app-databases` documents the optional database API.
 - The skills are the runtime's instructions for agents, so update the relevant
   `SKILL.md` alongside any change they describe: MCP tools and their
   descriptions, draft editing, app metadata, the base app template, platform
-  assets, the bridge, the CSP or sandbox, and the app card banner.
+  assets, the bridge, the CSP or sandbox, app databases, and the app card
+  banner.
 
 ## Conventions
 

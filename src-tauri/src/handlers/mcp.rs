@@ -12,10 +12,15 @@ use crate::{
     services::{
         apps::{self, App, AppSortColumn},
         console::{self, ConsolePage},
+        database::{self, QueryInput, QueryResult},
         editor::{self, DirEntry, GrepResult, Session},
         skills::{LoadedSkill, SkillSummary},
     },
 };
+
+fn default_true() -> bool {
+    true
+}
 
 /// Arguments for [`MicroappsServer::list_apps`].
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -62,6 +67,41 @@ struct AppIdParams {
 /// Result of [`MicroappsServer::delete_app`].
 #[derive(Debug, Serialize, JsonSchema)]
 struct DeletedApp {
+    app_id: String,
+    deleted: bool,
+}
+
+/// Arguments for [`MicroappsServer::run_queries`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RunQueriesParams {
+    /// Id of the app, for example `microapp:<uuid>`.
+    app_id: String,
+    /// SQL statements to run in order. Each is a SQL string or `{ sql, params }`.
+    queries: Vec<QueryInput>,
+    /// Run the batch in one transaction. Defaults to true. Set false only for
+    /// statements that cannot run in a transaction, such as `VACUUM`.
+    #[serde(default = "default_true")]
+    transaction: bool,
+    /// Target the app's live database instead of the open edit session's
+    /// database. Set this only after the user explicitly consents.
+    #[serde(default)]
+    live: bool,
+}
+
+/// Arguments for [`MicroappsServer::delete_database`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct DeleteDatabaseParams {
+    /// Id of the app, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Delete the app's live database instead of the open edit session's
+    /// database. Set this only after the user explicitly consents.
+    #[serde(default)]
+    live: bool,
+}
+
+/// Result of [`MicroappsServer::delete_database`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct DeletedDatabase {
     app_id: String,
     deleted: bool,
 }
@@ -340,6 +380,51 @@ impl<R: Runtime> MicroappsServer<R> {
         }))
     }
 
+    /// Runs SQL statements in order.
+    #[tool(
+        description = "Run multiple SQL statements in order.",
+        annotations(title = "Run database queries")
+    )]
+    async fn run_queries(
+        &self,
+        Parameters(params): Parameters<RunQueriesParams>,
+    ) -> Result<Json<Vec<QueryResult>>, String> {
+        database::run_queries(
+            &self.context()?,
+            &params.app_id,
+            !params.live,
+            params.queries,
+            params.transaction,
+        )
+        .await
+        .map(Json)
+        .map_err(|error| error.to_string())
+    }
+
+    /// Deletes a session or live database.
+    #[tool(
+        description = "Delete a database permanently.",
+        annotations(title = "Delete database", destructive_hint = true)
+    )]
+    async fn delete_database(
+        &self,
+        Parameters(params): Parameters<DeleteDatabaseParams>,
+    ) -> Result<Json<DeletedDatabase>, String> {
+        let app_id = params.app_id;
+        let context = self.context()?;
+        let deleted = database::delete(&context, &app_id, !params.live)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if !params.live {
+            context.ui().refresh_session(&app_id);
+        } else {
+            context.ui().refresh_app(&app_id);
+        }
+
+        Ok(Json(DeletedDatabase { app_id, deleted }))
+    }
+
     /// Begins editing an app.
     #[tool(
         description = "Begin editing an app. Changes are held until \
@@ -600,6 +685,7 @@ mod tests {
                 "create_app",
                 "create_dir",
                 "delete_app",
+                "delete_database",
                 "edit_file",
                 "end_session",
                 "grep",
@@ -609,6 +695,7 @@ mod tests {
                 "load_skill",
                 "read_console",
                 "read_file",
+                "run_queries",
                 "save_session",
                 "start_session",
                 "update_app",

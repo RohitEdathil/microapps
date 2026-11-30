@@ -128,8 +128,12 @@ mod tests {
                 .iter()
                 .any(|skill| skill.name == "building-micro-apps")
         );
+        assert!(skills.iter().any(|skill| skill.name == "app-databases"));
 
         let skill = store.load("building-micro-apps").expect("load skill");
         assert!(skill.contents.contains("# Building a micro app"));
+
+        let database = store.load("app-databases").expect("load database skill");
+        assert!(database.contents.contains("# App databases"));
     }
 }

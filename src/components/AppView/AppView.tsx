@@ -19,8 +19,8 @@ interface AppViewProps {
   loadingLabel: string;
   /** Remounts the iframe when changed. */
   frameKey?: number;
-  /** Buffers console events for the app's edit session. */
-  reportConsole?: boolean;
+  /** Runs the app in edit mode. */
+  editSession?: boolean;
 }
 
 /** Sandboxed view of an app's source. */
@@ -31,7 +31,7 @@ function AppView({
   errorTitle,
   loadingLabel,
   frameKey = 0,
-  reportConsole = false,
+  editSession = false,
 }: AppViewProps) {
   const [frameLoaded, setFrameLoaded] = useState(false);
   const bridgeRef = useRef<AppBridge | null>(null);
@@ -46,9 +46,13 @@ function AppView({
         return;
       }
 
-      bridgeRef.current = new AppBridge({ app, frame, reportConsole });
+      bridgeRef.current = new AppBridge({
+        app,
+        frame,
+        editSession,
+      });
     },
-    [app, reportConsole],
+    [app, editSession],
   );
 
   // Reset the overlay when the iframe remounts.
