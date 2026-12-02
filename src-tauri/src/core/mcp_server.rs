@@ -85,7 +85,9 @@ async fn serve<R: Runtime>(app: AppHandle<R>, address: &str) -> io::Result<()> {
     name = "microapps",
     version = "0.1.0",
     instructions = "Manage self-contained micro apps stored by the microapps \
-                    runtime. Load the `building-micro-apps` skill before \
+                    runtime. Discover skills with `list_skills` and load one \
+                    with `load_skill` when your client cannot load skills \
+                    natively. Load the `building-micro-apps` skill before \
                     creating or editing an app."
 )]
 impl<R: Runtime> ServerHandler for MicroappsServer<R> {
@@ -107,7 +109,9 @@ impl<R: Runtime> ServerHandler for MicroappsServer<R> {
             .with_server_info(Implementation::new("microapps", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Manage self-contained micro apps stored by the microapps runtime. \
-                 Load the `building-micro-apps` skill before creating or editing an app.",
+                 Discover skills with `list_skills` and load one with `load_skill` \
+                 when your client cannot load skills natively. Load the \
+                 `building-micro-apps` skill before creating or editing an app.",
             )
     }
 

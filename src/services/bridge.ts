@@ -43,6 +43,7 @@ export class AppBridge {
   private readonly frame: HTMLIFrameElement;
   private readonly reporter: ConsoleReporter | null;
   private readonly editSession: boolean;
+  private announced = false;
 
   constructor(options: AppBridgeOptions) {
     this.app = options.app;
@@ -92,6 +93,15 @@ export class AppBridge {
 
     if (message?.type !== READY_MESSAGE) {
       return;
+    }
+
+    if (!this.announced && this.reporter) {
+      this.announced = true;
+      this.reporter.push({
+        level: "info",
+        message: "App reloaded; console capture is active.",
+        timestamp: Date.now(),
+      });
     }
 
     this.send({ type: INIT_MESSAGE, app: this.app });

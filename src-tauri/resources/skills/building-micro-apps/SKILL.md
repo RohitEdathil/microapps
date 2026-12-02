@@ -26,6 +26,13 @@ files directly on disk. Every change happens in a draft, so open one with
 Re-read a file before editing it again; contents may have changed since you last
 looked.
 
+## Preview and save
+
+Editing reloads the draft window, so preview changes there before saving.
+`save_session` publishes the draft and refreshes open app windows, but leaves
+the session open, so its URL still serves the published files. The draft has its
+own database, so live data only appears in the live app.
+
 ## App conventions
 
 - Paths are relative to the app root, where `index.html` lives: `styles.css` or
@@ -69,6 +76,9 @@ console.log(app?.name, app?.description);
   `description`) or `null` outside the runtime. Guard for `null`.
 - With the bridge loaded, `console` output and uncaught errors reach
   `read_console` while you edit. Never create or copy `bridge.js` into the app.
+- Capture starts when the draft window loads the bridge, marked by an
+  `App reloaded` event. An empty buffer means the draft did not load or the
+  bridge is missing. The buffer clears when the session starts or ends.
 - Never call `window.parent.postMessage` or listen for `microapps:*` messages
   yourself. The bridge owns the handshake. Platform files cannot be written by
   the editing tools.
@@ -91,7 +101,10 @@ response.
   and `onclick="..."`-style attributes are blocked. Inline CSS and `<style>`
   blocks are allowed.
 - **No `eval` or `new Function`.**
-- **No forms, popups, downloads, or top-level navigation.**
+- **No form submission, popups, downloads, or top-level navigation.** The
+  `<form>` element itself is allowed for grouping and accessibility, but
+  `form-action 'none'` blocks submission. Read values in JavaScript and call
+  `preventDefault()` on submit; never rely on default form navigation.
 - **No browser storage.** `localStorage`, `sessionStorage`, `IndexedDB`, and
   cookies are unavailable with an opaque origin. Keep state in memory, or use
   the optional app database API when data must persist.
@@ -111,6 +124,7 @@ Before saving, confirm:
 - [ ] Every asset is local to the app, a `/platform/...` URL, or a data URL.
 - [ ] If the app persists data, it loads `database.js`, initializes migrations,
       and uses parameterized queries.
-- [ ] There is no network access, browser storage, popup, form, or navigation.
+- [ ] There is no network access, browser storage, popup, form submission, or
+      navigation.
 - [ ] No inline scripts, `eval`, or Tauri APIs are used.
 - [ ] `read_console` shows no errors, and `save_session` succeeded.

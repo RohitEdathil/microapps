@@ -64,6 +64,12 @@ struct AppIdParams {
     app_id: String,
 }
 
+/// Result of [`MicroappsServer::list_apps`].
+#[derive(Debug, Serialize, JsonSchema)]
+struct AppList {
+    apps: Vec<App>,
+}
+
 /// Result of [`MicroappsServer::delete_app`].
 #[derive(Debug, Serialize, JsonSchema)]
 struct DeletedApp {
@@ -300,16 +306,17 @@ impl<R: Runtime> MicroappsServer<R> {
     async fn list_apps(
         &self,
         Parameters(params): Parameters<ListAppsParams>,
-    ) -> Result<Json<Vec<App>>, String> {
-        apps::list(
+    ) -> Result<Json<AppList>, String> {
+        let apps = apps::list(
             &self.context()?,
             &params.query,
             params.sort,
             params.descending,
         )
         .await
-        .map(Json)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+
+        Ok(Json(AppList { apps }))
     }
 
     /// Creates an app from the base app template.
@@ -511,7 +518,9 @@ impl<R: Runtime> MicroappsServer<R> {
                        events newer than the `after` Unix millisecond \
                        timestamp, plus the oldest and newest timestamps \
                        currently buffered. The buffer keeps the latest 2000 \
-                       events per session.",
+                       events per session. An `App reloaded` info event marks \
+                       when the draft window loaded the platform bridge; an \
+                       empty buffer means it did not load.",
         annotations(title = "Read console", read_only_hint = true)
     )]
     async fn read_console(
@@ -620,8 +629,9 @@ impl<R: Runtime> MicroappsServer<R> {
 
     /// Publishes the changes made while editing.
     #[tool(
-        description = "Publish your changes so the running app uses them. \
-                       Editing can continue after saving.",
+        description = "Publish your changes so the running app uses them. The \
+                       session stays open and its `source_url` keeps serving the \
+                       published content, so editing can continue after saving.",
         annotations(title = "Save changes")
     )]
     async fn save_session(
