@@ -240,10 +240,10 @@ local data, not source changes.
   through `src/services/database.ts` to the `init_database` and `run_queries`
   commands. `AppView` marks session frames with `editSession` so they target
   the session database.
-- The `run_queries` MCP tool runs a batch in one transaction by default, and
-  `delete_database` removes a database. Both target the session database by
-  default; `live: true` targets the app's database and requires explicit user
-  consent.
+- The `run_queries` MCP tool runs a batch in one transaction by default and can
+  target the app's live database with `live: true`, which requires explicit user
+  consent. The `delete_database` MCP tool only deletes the session database; the
+  app's live database must be deleted by the user through settings.
 - The settings window's `database` section deletes the app's live database with
   `delete_app_database`, then refreshes open app windows.
 

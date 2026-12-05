@@ -99,10 +99,6 @@ struct RunQueriesParams {
 struct DeleteDatabaseParams {
     /// Id of the app, for example `microapp:<uuid>`.
     app_id: String,
-    /// Delete the app's live database instead of the open edit session's
-    /// database. Set this only after the user explicitly consents.
-    #[serde(default)]
-    live: bool,
 }
 
 /// Result of [`MicroappsServer::delete_database`].
@@ -421,9 +417,9 @@ impl<R: Runtime> MicroappsServer<R> {
         .map_err(|error| error.to_string())
     }
 
-    /// Deletes a session or live database.
+    /// Deletes the open edit session's database.
     #[tool(
-        description = "Delete a database permanently.",
+        description = "Permanently delete the open edit session's database.",
         annotations(title = "Delete database", destructive_hint = true)
     )]
     async fn delete_database(
@@ -432,15 +428,11 @@ impl<R: Runtime> MicroappsServer<R> {
     ) -> Result<Json<DeletedDatabase>, String> {
         let app_id = params.app_id;
         let context = self.context()?;
-        let deleted = database::delete(&context, &app_id, !params.live)
+        let deleted = database::delete(&context, &app_id, true)
             .await
             .map_err(|error| error.to_string())?;
 
-        if !params.live {
-            context.ui().refresh_session(&app_id);
-        } else {
-            context.ui().refresh_app(&app_id);
-        }
+        context.ui().refresh_session(&app_id);
 
         Ok(Json(DeletedDatabase { app_id, deleted }))
     }

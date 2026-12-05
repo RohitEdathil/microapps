@@ -113,12 +113,12 @@ argument only for statements that cannot run in a transaction, such as
   pass `transaction: false` for statements that cannot run in a transaction.
   It targets the open edit session's database by default. Set `live: true`
   only after the user explicitly consents to modifying the app's live data.
-- `delete_database` permanently deletes a database. By default it deletes the
-  session database. Set `live: true` only after the user explicitly consents,
-  because it destroys the app's live data. It is intended only for development.
+- `delete_database` permanently deletes the open edit session's database. It
+  cannot delete the app's live database.
 - To delete the app's live database, open its settings with `open_settings`
   (`section: "database"`, `item: "delete-database"`) so the user can do it
-  themselves. The tool only opens the window.
+  themselves. Tell the user to confirm the deletion there; the tool only opens
+  the window.
 
 Use these tools to inspect data and verify migrations after editing app code.
 The runtime does not expose a database command to app code beyond
