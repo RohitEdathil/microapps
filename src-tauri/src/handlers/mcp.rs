@@ -14,6 +14,7 @@ use crate::{
         console::{self, ConsolePage},
         database::{self, QueryInput, QueryResult},
         editor::{self, DirEntry, GrepResult, Session},
+        settings::{self, AppSettings},
         skills::{LoadedSkill, SkillSummary},
     },
 };
@@ -89,7 +90,8 @@ struct RunQueriesParams {
     #[serde(default = "default_true")]
     transaction: bool,
     /// Target the app's live database instead of the open edit session's
-    /// database. Set this only after the user explicitly consents.
+    /// database. Requires the user to grant agent access to live data in the
+    /// app's settings.
     #[serde(default)]
     live: bool,
 }
@@ -409,6 +411,7 @@ impl<R: Runtime> MicroappsServer<R> {
             &self.context()?,
             &params.app_id,
             !params.live,
+            true,
             params.queries,
             params.transaction,
         )
@@ -435,6 +438,21 @@ impl<R: Runtime> MicroappsServer<R> {
         context.ui().refresh_session(&app_id);
 
         Ok(Json(DeletedDatabase { app_id, deleted }))
+    }
+
+    /// Reads an app's settings.
+    #[tool(
+        description = "Read an app's settings.",
+        annotations(title = "Get app settings", read_only_hint = true)
+    )]
+    async fn get_settings(
+        &self,
+        Parameters(params): Parameters<AppIdParams>,
+    ) -> Result<Json<AppSettings>, String> {
+        settings::get(&self.context()?, &params.app_id)
+            .await
+            .map(Json)
+            .map_err(|error| error.to_string())
     }
 
     /// Opens an app's settings window at a section and item.
@@ -727,6 +745,7 @@ mod tests {
                 "delete_database",
                 "edit_file",
                 "end_session",
+                "get_settings",
                 "grep",
                 "list_apps",
                 "list_dir",

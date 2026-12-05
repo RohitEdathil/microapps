@@ -111,8 +111,16 @@ argument only for statements that cannot run in a transaction, such as
 
 - `run_queries` runs a batch of SQL statements in one transaction by default;
   pass `transaction: false` for statements that cannot run in a transaction.
-  It targets the open edit session's database by default. Set `live: true`
-  only after the user explicitly consents to modifying the app's live data.
+  It targets the open edit session's database by default.
+- The app's live database is separate and protected by a per-app setting.
+  `get_settings` reports `database.agent_live_data_access_allowed`, which is off
+  by default. While it is off, `run_queries` rejects `live: true`. When the user
+  grants access, `live: true` reads and modifies the app's live database, so use
+  it carefully.
+- To ask for access, call `open_settings` with `section: "database"` and
+  `item: "agent-live-data-access"`, then ask the user to enable **Agent access
+  to live data**. Retry with `live: true` only after they confirm. Never assume
+  access is granted.
 - `delete_database` permanently deletes the open edit session's database. It
   cannot delete the app's live database.
 - To delete the app's live database, open its settings with `open_settings`

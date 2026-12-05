@@ -6,6 +6,7 @@ use crate::services::{
     console::{self, ConsoleEventInput},
     database::{self, MigrationResult, QueryInput, QueryResult},
     editor::{self, Session},
+    settings::{self as app_settings, AppSettings},
 };
 
 /// Builds the invoke handler for every Tauri command.
@@ -22,6 +23,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         init_database,
         run_queries,
         delete_app_database,
+        get_app_settings,
+        put_app_settings,
         create_app,
         update_app,
         delete_app,
@@ -208,6 +211,7 @@ pub async fn run_queries(
         context.inner(),
         &app_id,
         session.unwrap_or(false),
+        false,
         queries,
         transaction.unwrap_or(true),
     )
@@ -228,6 +232,29 @@ pub async fn delete_app_database(
     context.ui().refresh_app(&app_id);
 
     Ok(deleted)
+}
+
+/// Tauri command that reads an app's settings.
+#[tauri::command]
+pub async fn get_app_settings(
+    app_id: String,
+    context: State<'_, Context>,
+) -> Result<AppSettings, String> {
+    app_settings::get(context.inner(), &app_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Tauri command that replaces an app's settings.
+#[tauri::command]
+pub async fn put_app_settings(
+    app_id: String,
+    settings: AppSettings,
+    context: State<'_, Context>,
+) -> Result<AppSettings, String> {
+    app_settings::put(context.inner(), &app_id, settings)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Tauri command that returns the MCP endpoint URL, if listening.

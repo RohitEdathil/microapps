@@ -33,6 +33,9 @@ tools. They live in the app's settings window, so use `open_settings` to open it
 at the relevant `section` and highlight its `item` for the user. The skill for
 the capability lists the exact `section` and `item` values.
 
+Use `get_settings` to read an app's settings. Settings are read-only to agents;
+only the user can change them.
+
 ## Preview and save
 
 Editing reloads the draft window, so preview changes there before saving.

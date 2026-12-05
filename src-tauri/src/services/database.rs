@@ -15,7 +15,10 @@ use tokio::fs;
 
 use crate::{
     core::{context::Context, fs::is_dir},
-    services::apps::{SOURCE_DIRECTORY, is_valid_app_id},
+    services::{
+        apps::{SOURCE_DIRECTORY, ensure_app_exists, ensure_valid_app_id},
+        settings,
+    },
 };
 
 /// File inside an app or session directory that holds its database.
@@ -23,6 +26,14 @@ pub const DATABASE_FILE: &str = "database.sqlite";
 
 /// Table that records migrations already applied to a database.
 const MIGRATIONS_TABLE: &str = "_microapps_migrations";
+
+/// Database-related app settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DatabaseSettings {
+    /// Whether the agent may read and modify the app's live database.
+    #[serde(default)]
+    pub agent_live_data_access_allowed: bool,
+}
 
 /// One query accepted by [`run_queries`].
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
@@ -89,12 +100,34 @@ pub async fn run_queries(
     ctx: &Context,
     app_id: &str,
     session: bool,
+    is_from_agent: bool,
     queries: Vec<QueryInput>,
     transaction: bool,
 ) -> io::Result<Vec<QueryResult>> {
+    if is_from_agent && !session {
+        ensure_agent_live_data_access(ctx, app_id).await?;
+    }
+
     let path = database_path(ctx, app_id, session).await?;
 
     spawn_db(move || run_queries_sync(&path, &queries, transaction)).await
+}
+
+/// Verifies that the user granted the agent access to the app's live database.
+async fn ensure_agent_live_data_access(ctx: &Context, app_id: &str) -> io::Result<()> {
+    let settings = settings::get(ctx, app_id).await?;
+
+    if !settings.database.agent_live_data_access_allowed {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "agent access to app `{app_id}` live data is disabled. See the \
+                 `app-databases` skill for more details."
+            ),
+        ));
+    }
+
+    Ok(())
 }
 
 /// Deletes an app or session database, returning whether it existed.
@@ -110,9 +143,9 @@ pub async fn delete(ctx: &Context, app_id: &str, session: bool) -> io::Result<bo
 
 /// Resolves the database file for an app or its open edit session.
 async fn database_path(ctx: &Context, app_id: &str, session: bool) -> io::Result<PathBuf> {
-    validate_app_id(app_id)?;
-
     if session {
+        ensure_valid_app_id(app_id)?;
+
         let session_dir = ctx.sessions_dir().join(app_id);
 
         if !is_dir(&session_dir.join(SOURCE_DIRECTORY)).await {
@@ -125,27 +158,9 @@ async fn database_path(ctx: &Context, app_id: &str, session: bool) -> io::Result
         return Ok(session_dir.join(DATABASE_FILE));
     }
 
-    let app_dir = ctx.apps_dir().join(app_id);
-
-    if !is_dir(&app_dir).await {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("app `{app_id}` not found"),
-        ));
-    }
+    let app_dir = ensure_app_exists(ctx, app_id).await?;
 
     Ok(app_dir.join(DATABASE_FILE))
-}
-
-fn validate_app_id(app_id: &str) -> io::Result<()> {
-    if !is_valid_app_id(app_id) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("invalid app id `{app_id}`"),
-        ));
-    }
-
-    Ok(())
 }
 
 fn init_sync(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> {
@@ -409,7 +424,10 @@ mod tests {
     use std::{fs as std_fs, path::PathBuf};
 
     use super::*;
-    use crate::services::apps::{APP_ID_PREFIX, SOURCE_DIRECTORY};
+    use crate::services::{
+        apps::{APP_ID_PREFIX, SOURCE_DIRECTORY},
+        settings::AppSettings,
+    };
     use uuid::Uuid;
 
     fn temp_data_dir() -> PathBuf {
@@ -536,6 +554,7 @@ mod tests {
             &ctx,
             &app_id,
             false,
+            false,
             vec![
                 QueryInput::Statement {
                     sql: "INSERT INTO notes (body) VALUES (?1)".to_owned(),
@@ -576,6 +595,7 @@ mod tests {
             &ctx,
             &app_id,
             false,
+            false,
             vec![
                 QueryInput::Sql("INSERT INTO notes VALUES ('transactional')".to_owned()),
                 QueryInput::Sql("INSERT INTO missing VALUES ('bad')".to_owned()),
@@ -587,6 +607,7 @@ mod tests {
         let rows = tauri::async_runtime::block_on(run_queries(
             &ctx,
             &app_id,
+            false,
             false,
             vec![QueryInput::Sql("SELECT body FROM notes".to_owned())],
             true,
@@ -601,6 +622,7 @@ mod tests {
             &ctx,
             &app_id,
             false,
+            false,
             vec![
                 QueryInput::Sql("INSERT INTO notes VALUES ('autocommit')".to_owned()),
                 QueryInput::Sql("INSERT INTO missing VALUES ('bad')".to_owned()),
@@ -612,6 +634,7 @@ mod tests {
         let rows = tauri::async_runtime::block_on(run_queries(
             &ctx,
             &app_id,
+            false,
             false,
             vec![QueryInput::Sql("SELECT body FROM notes".to_owned())],
             true,
@@ -639,6 +662,7 @@ mod tests {
             &ctx,
             &app_id,
             false,
+            false,
             vec![QueryInput::Sql(
                 "INSERT INTO notes VALUES ('live')".to_owned(),
             )],
@@ -653,6 +677,7 @@ mod tests {
             &ctx,
             &app_id,
             true,
+            false,
             vec![QueryInput::Sql("SELECT body FROM notes".to_owned())],
             true,
         ))
@@ -666,6 +691,7 @@ mod tests {
             &ctx,
             &app_id,
             true,
+            false,
             vec![QueryInput::Sql(
                 "INSERT INTO notes VALUES ('draft')".to_owned(),
             )],
@@ -677,6 +703,7 @@ mod tests {
             &ctx,
             &app_id,
             false,
+            false,
             vec![QueryInput::Sql("SELECT body FROM notes".to_owned())],
             true,
         ))
@@ -686,6 +713,49 @@ mod tests {
             [vec![Value::String("live".to_owned())]],
             "session data must never reach the app database"
         );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn enforces_agent_access_to_live_data() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+        let migration = ["CREATE TABLE notes (body TEXT);".to_owned()];
+
+        tauri::async_runtime::block_on(init(&ctx, &app_id, false, &migration))
+            .expect("apply migration");
+
+        let queries = vec![QueryInput::Sql("SELECT body FROM notes".to_owned())];
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            true,
+            queries.clone(),
+            true,
+        ))
+        .expect_err("live access must be denied by default");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        tauri::async_runtime::block_on(settings::put(
+            &ctx,
+            &app_id,
+            AppSettings {
+                database: DatabaseSettings {
+                    agent_live_data_access_allowed: true,
+                },
+            },
+        ))
+        .expect("grant live access");
+
+        let results =
+            tauri::async_runtime::block_on(run_queries(&ctx, &app_id, false, true, queries, true))
+                .expect("live access should be allowed");
+        assert_eq!(results[0].columns, ["body"]);
+        assert!(results[0].rows.is_empty());
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }

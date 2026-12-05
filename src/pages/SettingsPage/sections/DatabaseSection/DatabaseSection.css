@@ -13,6 +13,10 @@
     background-color 180ms ease;
 }
 
+.settings-item + .settings-item {
+  margin-top: 0.75rem;
+}
+
 .settings-item-text {
   min-width: 0;
 }

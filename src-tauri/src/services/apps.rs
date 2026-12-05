@@ -268,14 +268,7 @@ pub async fn update(ctx: &Context, id: &str, name: &str, description: &str) -> i
 
 /// Deletes an app, every file in its directory and any open draft.
 pub async fn delete(ctx: &Context, id: &str) -> io::Result<()> {
-    let app_path = app_dir(ctx, id)?;
-
-    if !is_dir(&app_path).await {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("app `{id}` not found"),
-        ));
-    }
+    let app_path = ensure_app_exists(ctx, id).await?;
 
     fs::remove_dir_all(app_path).await?;
 
@@ -395,8 +388,29 @@ async fn read_app(ctx: &Context, app_dir: &Path, metadata_path: &Path) -> io::Re
     })
 }
 
-/// Resolves an app id to its directory.
+/// Resolves an app id to its directory, failing when the app is missing.
+pub(crate) async fn ensure_app_exists(ctx: &Context, id: &str) -> io::Result<PathBuf> {
+    let app_dir = app_dir(ctx, id)?;
+
+    if !is_dir(&app_dir).await {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("app `{id}` not found"),
+        ));
+    }
+
+    Ok(app_dir)
+}
+
+/// Resolves an app id to its directory without checking that it exists.
 fn app_dir(ctx: &Context, id: &str) -> io::Result<PathBuf> {
+    ensure_valid_app_id(id)?;
+
+    Ok(ctx.apps_dir().join(id))
+}
+
+/// Validates an app id without checking that the app exists.
+pub(crate) fn ensure_valid_app_id(id: &str) -> io::Result<()> {
     if !is_valid_app_id(id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -404,7 +418,7 @@ fn app_dir(ctx: &Context, id: &str) -> io::Result<PathBuf> {
         ));
     }
 
-    Ok(ctx.apps_dir().join(id))
+    Ok(())
 }
 
 /// Whether `id` is `microapp:` plus a canonical lowercase UUID.

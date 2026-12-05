@@ -25,27 +25,6 @@
   background-color: #f6f6f6;
 }
 
-.app-view-error-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
-  box-sizing: border-box;
-  width: min(100% - 2rem, 30rem);
-  overflow-wrap: anywhere;
-  text-align: center;
-}
-
-.app-view-error-content h1 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.app-view-error-content p {
-  margin: 0;
-  color: #6b6b6b;
-}
-
 /* The iframe owns the remaining viewport. */
 .app-view-frame {
   position: relative;
@@ -116,10 +95,6 @@
   .app-view-error,
   .app-view-loading {
     background-color: #2f2f2f;
-  }
-
-  .app-view-error-content p {
-    color: #b0b0b0;
   }
 
   .app-view-frame,

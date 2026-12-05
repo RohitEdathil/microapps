@@ -1,6 +1,7 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 
 import Button from "../../../../components/Button";
+import ErrorState from "../../../../components/ErrorState";
 import { useToast } from "../../../../components/Toast";
 import { getApp, updateApp, type App } from "../../../../services/apps";
 import type { SettingsSectionProps } from "../../SettingsPage";
@@ -37,7 +38,6 @@ function GeneralSection({ appId }: SettingsSectionProps) {
       } catch (cause) {
         if (!cancelled) {
           setLoadError(String(cause));
-          showToast(String(cause), { kind: "error" });
         }
       } finally {
         if (!cancelled) {
@@ -51,7 +51,7 @@ function GeneralSection({ appId }: SettingsSectionProps) {
     return () => {
       cancelled = true;
     };
-  }, [appId, showToast]);
+  }, [appId]);
 
   const trimmedName = draft.name.trim();
   const trimmedDescription = draft.description.trim();
@@ -90,7 +90,10 @@ function GeneralSection({ appId }: SettingsSectionProps) {
       {loading ? (
         <p className="settings-muted">Loading…</p>
       ) : loadError ? (
-        <p className="settings-muted">Couldn’t load this app’s settings.</p>
+        <ErrorState
+          variant="card"
+          message="Couldn’t load this app’s settings."
+        />
       ) : (
         <form className="settings-form" onSubmit={handleSave}>
           <SettingsItem itemId="name" className="settings-field">

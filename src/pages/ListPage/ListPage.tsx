@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import Button from "../../components/Button";
+import ErrorState from "../../components/ErrorState";
 import { PlusIcon } from "../../icons";
 import { appRoute } from "../../router";
 import {
@@ -102,10 +103,11 @@ function ListPage() {
   if (error) {
     return (
       <main className="page">
-        <div className="status-card status-card-error">
-          <h1>Couldn’t load apps</h1>
-          <p>{error}</p>
-        </div>
+        <ErrorState
+          variant="card"
+          title="Couldn’t load apps"
+          message={error}
+        />
       </main>
     );
   }

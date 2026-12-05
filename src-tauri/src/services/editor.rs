@@ -21,7 +21,7 @@ use crate::{
         file_server,
         fs::{copy_dir_all, is_dir, replace_dir},
     },
-    services::apps::{SOURCE_DIRECTORY, is_valid_app_id, source_dir},
+    services::apps::{SOURCE_DIRECTORY, ensure_valid_app_id, source_dir},
 };
 
 /// An app edit in progress.
@@ -471,12 +471,7 @@ async fn collect_files(
 
 /// Directory that holds one app's session.
 fn session_dir(ctx: &Context, app_id: &str) -> io::Result<PathBuf> {
-    if !is_valid_app_id(app_id) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("invalid app id `{app_id}`"),
-        ));
-    }
+    ensure_valid_app_id(app_id)?;
 
     Ok(ctx.sessions_dir().join(app_id))
 }

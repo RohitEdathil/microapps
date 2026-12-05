@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import Dialog, { type DialogAction } from "../../../components/Dialog";
+import ErrorState from "../../../components/ErrorState";
 import { deleteApp, type App } from "../../../services/apps";
 
 interface DeleteAppDialogProps {
@@ -61,11 +62,7 @@ function DeleteAppDialog({ app, onClose, onDeleted }: DeleteAppDialogProps) {
             permanently deleted. This can’t be undone.
           </p>
 
-          {error && (
-            <p className="dialog-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <ErrorState message={error} />}
         </>
       }
     />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import Button from "../Button";
+import ErrorState from "../ErrorState";
 import type { App } from "../../services/apps";
 import { AppBridge } from "../../services/bridge";
 import "./AppView.css";
@@ -63,13 +64,16 @@ function AppView({
   if (error) {
     return (
       <main className="app-view app-view-error">
-        <div className="app-view-error-content">
-          <h1>{errorTitle}</h1>
-          <p>{error}</p>
-          <Button onClick={() => void getCurrentWindow().close()}>
-            Close window
-          </Button>
-        </div>
+        <ErrorState
+          variant="page"
+          title={errorTitle}
+          message={error}
+          action={
+            <Button onClick={() => void getCurrentWindow().close()}>
+              Close window
+            </Button>
+          }
+        />
       </main>
     );
   }

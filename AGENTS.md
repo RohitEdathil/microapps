@@ -41,7 +41,9 @@ src/
 ├── components/           Shared host UI components
 │   ├── Button/           Button variants + ref forwarding
 │   ├── Dialog/           Modal dialog and action contract
+│   ├── ErrorState/       Card and page error alerts
 │   ├── Popover/          Controlled anchored popover
+│   ├── Switch/           Accessible on/off switch
 │   └── Toast/            Toast provider and notification view
 ├── icons/                Shared SVG icon components
 ├── pages/
@@ -52,6 +54,7 @@ src/
 └── services/
     ├── apps.ts           Typed wrappers around app Tauri commands
     ├── core.ts           Typed wrappers around runtime Tauri commands
+    ├── settings.ts       App settings wrappers and useAppSettings hook
     ├── bridge.ts         Host side of the app postMessage bridge
     └── ui_events.ts      UI control event hook
 
@@ -75,7 +78,8 @@ src-tauri/
     ├── services/
     │   ├── apps.rs   app lifecycle functions: list/create/update/delete/load
     │   ├── console.rs  bounded per-app console buffers
-    │   ├── database.rs optional per-app SQLite databases and migrations
+    │   ├── database.rs optional per-app SQLite databases, database settings and agent live-data enforcement
+    │   ├── settings.rs per-app settings stored in settings.json
     │   ├── editor.rs draft-session functions: read/write/grep/save
     │   └── skills.rs bundled skill catalog and list/load helpers
 ```
@@ -90,6 +94,7 @@ Data store layout:
 ```
 <data-dir>/apps/<app-id>/
 ├── metadata.json
+├── settings.json    optional app settings
 ├── database.sqlite  optional app database
 └── src/
     ├── index.html
@@ -172,6 +177,11 @@ local data, not source changes.
 - Use `Popover` for anchored panels and menus. It is controlled with `open`
   and `onOpenChange`, takes a trigger render prop and handles outside clicks,
   focus loss and Escape.
+- Use `ErrorState` for error messages. It takes `message`, optional `title` and
+  `action`, and a `variant`: `card` for pages, sections and dialogs, and `page`
+  for full-window content.
+- Use `Switch` for boolean settings and toggles. It is controlled with
+  `checked` and `onCheckedChange` and renders an accessible `role="switch"`.
 - Use `ToastProvider` (mounted in `main.tsx`) and `useToast()` for transient
   status and error notifications. `showToast(message, { kind, duration })`
   auto-dismisses after a per-kind delay; `kind: "error"` uses the alert role.
@@ -192,6 +202,9 @@ local data, not source changes.
   in `apps.rs` and `editor.rs`. Add new shared paths or state here.
 - `apps.rs` and `editor.rs` contain free `async` functions that take
   `ctx: &Context` as their first argument; they do not own state or methods.
+- `apps::ensure_valid_app_id` and `apps::ensure_app_exists` centralize app id
+  validation and the app-directory existence check. Reuse them in services
+  instead of repeating the validation and not-found errors.
 - All commands live in `handlers/commands.rs` and must be added to the
   `generate_handler!` list in `handler()`.
 - Commands and service functions are `async`; file I/O uses `tokio::fs`.
@@ -240,12 +253,30 @@ local data, not source changes.
   through `src/services/database.ts` to the `init_database` and `run_queries`
   commands. `AppView` marks session frames with `editSession` so they target
   the session database.
-- The `run_queries` MCP tool runs a batch in one transaction by default and can
-  target the app's live database with `live: true`, which requires explicit user
-  consent. The `delete_database` MCP tool only deletes the session database; the
-  app's live database must be deleted by the user through settings.
+- The `run_queries` MCP tool delegates to `database::run_queries` with
+  `is_from_agent: true`, which runs a batch in one transaction by default and
+  can target the app's live database with `live: true` only when the user has
+  granted agent access. The `delete_database` MCP tool only deletes the session
+  database; the app's live database must be deleted by the user through settings.
+- `database::DatabaseSettings` is the app settings `database` scope. The
+  settings window's `database` section edits
+  `database.agent_live_data_access_allowed` through the `get_app_settings` and
+  `put_app_settings` commands, at item `agent-live-data-access`.
 - The settings window's `database` section deletes the app's live database with
   `delete_app_database`, then refreshes open app windows.
+
+### App settings
+
+- `services/settings.rs` owns optional per-app settings in
+  `<data-dir>/apps/<app-id>/settings.json`, outside `src/`. `get` defaults every
+  absent field and returns defaults when the file is missing; `put` replaces the
+  file. `AppSettings` groups settings by area, and each area's type is owned by
+  the service that uses it.
+- `src/services/settings.ts` exports `useAppSettings`, which loads an app's
+  settings and writes optimistic updates that roll back on failure. Settings
+  sections use it instead of calling `get_app_settings` / `put_app_settings`.
+- The `get_settings` MCP tool exposes settings to agents. There is no MCP tool
+  that changes settings; only the user changes them through the settings window.
 
 ### Console capture
 
@@ -274,8 +305,9 @@ local data, not source changes.
   `create_app`, `update_app` and `delete_app`, the draft session lifecycle:
   `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
   `create_dir`, `list_dir`, `save_session` and `end_session`, the database
-  helpers `run_queries` and `delete_database`, the settings helper
-  `open_settings`, and the skill helpers `list_skills` and `load_skill`. Add
+  helpers `run_queries` and `delete_database`, the settings helpers
+  `get_settings` and `open_settings`, and the skill helpers `list_skills` and
+  `load_skill`. Add
   new lifecycle operations to both the service functions and
   `handlers/mcp.rs` so the surfaces stay in sync, and call the `context.ui()`
   refresh methods so open windows refresh. `apps::load`, `get_app_url` and
@@ -377,6 +409,10 @@ local data, not source changes.
   `.microapps/`, and `src-tauri/target/`.
 - Runtime-owned assets live under `src-tauri/resources/platform` and are
   served at `/platform/...`; never copy them into an app's `src/` directory.
+- Document shared systems (settings, skills, bridge, commands, tool surfaces)
+  by what they are, not by the features that currently use them. Keep
+  feature-specific wording in that feature's own code, skill, prompt or
+  description, so adding a feature does not require editing system docs.
 - Keep comments terse: one short line where possible, and no multi-paragraph
   doc comments.
 
@@ -392,8 +428,9 @@ local data, not source changes.
 ## Testing notes
 
 - Rust tests live in `src-tauri/src/core/file_server.rs`,
-  `src-tauri/src/services/apps.rs` and `src-tauri/src/services/editor.rs` and
-  create temporary data directories under the system temp directory. Build
+  `src-tauri/src/services/apps.rs`, `src-tauri/src/services/editor.rs` and
+  `src-tauri/src/services/settings.rs`, and create temporary data directories
+  under the system temp directory. Build
   contexts with `Context::for_test(data_dir)`, which supplies the test base-app
   path, default skills and a no-op UI controller. Clean up temp dirs in each
   test.

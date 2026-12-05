@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import Dialog, { type DialogAction } from "../../../components/Dialog";
+import ErrorState from "../../../components/ErrorState";
 import {
   createApp,
   updateApp,
@@ -105,11 +106,7 @@ function CreateAppDialog({ open, app, onClose, onSaved }: CreateAppDialogProps) 
             />
           </label>
 
-          {error && (
-            <p className="dialog-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <ErrorState message={error} />}
         </>
       }
     />
