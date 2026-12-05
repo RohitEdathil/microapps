@@ -12,13 +12,16 @@ use crate::services::{
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         list_apps,
+        get_app,
         load_app,
         open_app_window,
+        open_settings_window,
         load_session,
         save_session,
         report_console_events,
         init_database,
         run_queries,
+        delete_app_database,
         create_app,
         update_app,
         delete_app,
@@ -85,6 +88,15 @@ pub async fn load_app(app_id: String, context: State<'_, Context>) -> Result<Loa
         .map_err(|error| error.to_string())
 }
 
+/// Tauri command that gets an app's metadata.
+#[tauri::command]
+pub async fn get_app(app_id: String, context: State<'_, Context>) -> Result<App, String> {
+    apps::load(context.inner(), &app_id, false)
+        .await
+        .map(|loaded| loaded.app)
+        .map_err(|error| error.to_string())
+}
+
 /// Tauri command that opens one app in its own window.
 #[tauri::command]
 pub async fn open_app_window<R: Runtime>(
@@ -97,6 +109,28 @@ pub async fn open_app_window<R: Runtime>(
         .map_err(|error| error.to_string())?;
 
     windows::open_app(&app_handle, &loaded.app).map_err(|error| error.to_string())
+}
+
+/// Tauri command that opens an app's settings window at a section and item.
+#[tauri::command]
+pub async fn open_settings_window<R: Runtime>(
+    app_id: String,
+    section: Option<String>,
+    item: Option<String>,
+    app_handle: AppHandle<R>,
+    context: State<'_, Context>,
+) -> Result<(), String> {
+    let loaded = apps::load(context.inner(), &app_id, false)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    windows::open_settings(
+        &app_handle,
+        &loaded.app,
+        section.as_deref(),
+        item.as_deref(),
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Tauri command that returns the open edit session for an app.
@@ -179,6 +213,21 @@ pub async fn run_queries(
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+/// Tauri command that deletes an app's live database.
+#[tauri::command]
+pub async fn delete_app_database(
+    app_id: String,
+    context: State<'_, Context>,
+) -> Result<bool, String> {
+    let deleted = database::delete(context.inner(), &app_id, false)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    context.ui().refresh_app(&app_id);
+
+    Ok(deleted)
 }
 
 /// Tauri command that returns the MCP endpoint URL, if listening.

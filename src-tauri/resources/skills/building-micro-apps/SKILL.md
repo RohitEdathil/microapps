@@ -26,6 +26,13 @@ files directly on disk. Every change happens in a draft, so open one with
 Re-read a file before editing it again; contents may have changed since you last
 looked.
 
+## App settings
+
+Some actions are reserved for the user and are not available through your
+tools. They live in the app's settings window, so use `open_settings` to open it
+at the relevant `section` and highlight its `item` for the user. The skill for
+the capability lists the exact `section` and `item` values.
+
 ## Preview and save
 
 Editing reloads the draft window, so preview changes there before saving.

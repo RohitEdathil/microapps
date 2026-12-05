@@ -1,5 +1,7 @@
 //! Windows that host a single app.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use log::warn;
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
@@ -10,6 +12,12 @@ const APP_WINDOW_LABEL_PREFIX: &str = "app-";
 
 /// Prefix for windows that host one edit session.
 const SESSION_WINDOW_LABEL_PREFIX: &str = "session-";
+
+/// Prefix for windows that host one app's settings.
+const SETTINGS_WINDOW_LABEL_PREFIX: &str = "settings-";
+
+/// Distinguishes consecutive settings routes so an open window always retargets.
+static SETTINGS_ROUTE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Initial app window size, in logical pixels.
 const APP_WINDOW_WIDTH: f64 = 980.0;
@@ -39,6 +47,51 @@ pub fn open_session<R: Runtime>(app_handle: &AppHandle<R>, app: &App) -> tauri::
     )
 }
 
+/// Opens the settings window for `app`, or retargets and focuses it.
+pub fn open_settings<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    app: &App,
+    section: Option<&str>,
+    item: Option<&str>,
+) -> tauri::Result<()> {
+    let sequence = SETTINGS_ROUTE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+
+    open_window(
+        app_handle,
+        format!("{SETTINGS_WINDOW_LABEL_PREFIX}{}", app.id),
+        format!(
+            "index.html#{}",
+            settings_route(&app.id, section, item, sequence)
+        ),
+        format!("{} — Settings", app.name),
+    )
+}
+
+/// Hash route of the settings page for `app_id`.
+///
+/// `sequence` keeps each route distinct so an open window retargets instead of
+/// trusting a stale fragment.
+fn settings_route(
+    app_id: &str,
+    section: Option<&str>,
+    item: Option<&str>,
+    sequence: u64,
+) -> String {
+    let mut route = format!("/settings?appId={app_id}&t={sequence}");
+
+    if let Some(section) = section {
+        route.push_str("&section=");
+        route.push_str(section);
+    }
+
+    if let Some(item) = item {
+        route.push_str("&item=");
+        route.push_str(item);
+    }
+
+    route
+}
+
 /// Closes the edit window for `app_id`, if it is open.
 pub fn close_session<R: Runtime>(app_handle: &AppHandle<R>, app_id: &str) {
     let Some(window) = app_handle.get_webview_window(&session_window_label(app_id)) else {
@@ -55,14 +108,25 @@ fn session_window_label(app_id: &str) -> String {
     format!("{SESSION_WINDOW_LABEL_PREFIX}{app_id}")
 }
 
-/// Opens a window, or focuses the existing window with `label`.
+/// Opens a window, or focuses the existing one and retargets it if needed.
 fn open_window<R: Runtime>(
     app_handle: &AppHandle<R>,
     label: String,
     route: String,
     title: String,
 ) -> tauri::Result<()> {
+    let fragment = route
+        .split_once('#')
+        .map_or(route.as_str(), |(_, rest)| rest);
+
     if let Some(window) = app_handle.get_webview_window(&label) {
+        let mut url = window.url()?;
+
+        if url.fragment() != Some(fragment) {
+            url.set_fragment(Some(fragment));
+            window.navigate(url)?;
+        }
+
         let _ = window.unminimize();
         return window.set_focus();
     }
@@ -75,4 +139,30 @@ fn open_window<R: Runtime>(
         .build()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settings_route;
+
+    #[test]
+    fn settings_route_carries_sequence_and_target() {
+        assert_eq!(
+            settings_route(
+                "microapp:test",
+                Some("database"),
+                Some("delete-database"),
+                7
+            ),
+            "/settings?appId=microapp:test&t=7&section=database&item=delete-database"
+        );
+    }
+
+    #[test]
+    fn settings_route_omits_missing_target() {
+        assert_eq!(
+            settings_route("microapp:test", None, None, 0),
+            "/settings?appId=microapp:test&t=0"
+        );
+    }
 }

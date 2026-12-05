@@ -1,0 +1,86 @@
+import { useState, type ComponentType } from "react";
+
+import type { PageProps } from "../../router";
+import { SettingsHighlightProvider } from "./components/SettingsHighlight";
+import SettingsSidebar from "./components/SettingsSidebar";
+import DatabaseSection from "./sections/DatabaseSection/DatabaseSection";
+import GeneralSection from "./sections/GeneralSection/GeneralSection";
+import "./SettingsPage.css";
+
+export interface SettingsSectionProps {
+  appId: string;
+}
+
+interface SettingsSection {
+  id: string;
+  label: string;
+  Component: ComponentType<SettingsSectionProps>;
+}
+
+const SECTIONS = [
+  { id: "general", label: "General", Component: GeneralSection },
+  { id: "database", label: "Database", Component: DatabaseSection },
+] as const satisfies readonly SettingsSection[];
+
+export type SectionId = (typeof SECTIONS)[number]["id"];
+
+const DEFAULT_SECTION: SectionId = "general";
+
+function parseSection(value: string | undefined): SectionId {
+  return SECTIONS.some((section) => section.id === value)
+    ? (value as SectionId)
+    : DEFAULT_SECTION;
+}
+
+function SettingsPage({ appId, section, item }: PageProps) {
+  const [activeSection, setActiveSection] = useState<SectionId>(() =>
+    parseSection(section),
+  );
+  const [visited, setVisited] = useState<ReadonlySet<SectionId>>(
+    () => new Set([parseSection(section)]),
+  );
+  const highlightedItem = item ?? null;
+
+  function selectSection(nextSection: SectionId) {
+    setActiveSection(nextSection);
+    setVisited((current) =>
+      current.has(nextSection) ? current : new Set(current).add(nextSection),
+    );
+  }
+
+  return (
+    <main className="settings-page">
+      <header className="settings-header">
+        <h1>Settings</h1>
+      </header>
+
+      <div className="settings-layout">
+        <SettingsSidebar
+          sections={SECTIONS}
+          activeSection={activeSection}
+          onSelect={selectSection}
+        />
+
+        <div className="settings-content">
+          {SECTIONS.filter(({ id }) => visited.has(id)).map(
+            ({ id, Component }) => {
+              const active = id === activeSection;
+
+              return (
+                <div key={id} hidden={!active}>
+                  <SettingsHighlightProvider
+                    item={active ? highlightedItem : null}
+                  >
+                    <Component appId={appId} />
+                  </SettingsHighlightProvider>
+                </div>
+              );
+            },
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+export default SettingsPage;

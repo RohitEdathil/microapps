@@ -112,6 +112,19 @@ struct DeletedDatabase {
     deleted: bool,
 }
 
+/// Arguments for [`MicroappsServer::open_settings`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct OpenSettingsParams {
+    /// Id of the app, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Settings section to show. Defaults to the page's default section.
+    #[serde(default)]
+    section: Option<String>,
+    /// Item to highlight within the section.
+    #[serde(default)]
+    item: Option<String>,
+}
+
 /// Arguments for [`MicroappsServer::start_session`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct StartSessionParams {
@@ -432,6 +445,30 @@ impl<R: Runtime> MicroappsServer<R> {
         Ok(Json(DeletedDatabase { app_id, deleted }))
     }
 
+    /// Opens an app's settings window at a section and item.
+    #[tool(
+        description = "Open an app's settings window. Pass a `section` and an \
+                       `item` to open that view with the item highlighted. \
+                       When omitted, the window opens on its default section.",
+        annotations(title = "Open settings", read_only_hint = true)
+    )]
+    async fn open_settings(
+        &self,
+        Parameters(params): Parameters<OpenSettingsParams>,
+    ) -> Result<(), String> {
+        let OpenSettingsParams {
+            app_id,
+            section,
+            item,
+        } = params;
+        let context = self.context()?;
+        let loaded = apps::load(&context, &app_id, false)
+            .await
+            .map_err(|error| error.to_string())?;
+        windows::open_settings(&self.app, &loaded.app, section.as_deref(), item.as_deref())
+            .map_err(|error| error.to_string())
+    }
+
     /// Begins editing an app.
     #[tool(
         description = "Begin editing an app. Changes are held until \
@@ -703,6 +740,7 @@ mod tests {
                 "list_dir",
                 "list_skills",
                 "load_skill",
+                "open_settings",
                 "read_console",
                 "read_file",
                 "run_queries",

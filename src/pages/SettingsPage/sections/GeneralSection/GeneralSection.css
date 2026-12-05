@@ -1,0 +1,84 @@
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: -0.5rem;
+  padding: 0.5rem;
+  border-radius: 10px;
+  transition:
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.settings-field label {
+  color: #4a4a4a;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.settings-field input,
+.settings-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.55em 0.8em;
+  border: 1px solid rgba(15, 15, 15, 0.16);
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: #0f0f0f;
+  font-family: inherit;
+  font-size: 0.95rem;
+  box-shadow: none;
+}
+
+.settings-field textarea {
+  min-height: 5rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.settings-field input:focus,
+.settings-field textarea:focus {
+  border-color: #396cd8;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(57, 108, 216, 0.18);
+}
+
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.settings-muted {
+  margin: 0;
+  color: #6b6b6b;
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings-field label {
+    color: #b0b0b0;
+  }
+
+  .settings-field input,
+  .settings-field textarea {
+    border-color: #3a3a3a;
+    background-color: #0f0f0f;
+    color: #ffffff;
+  }
+
+  .settings-field input:focus,
+  .settings-field textarea:focus {
+    border-color: #24c8db;
+    box-shadow: 0 0 0 3px rgba(36, 200, 219, 0.2);
+  }
+
+  .settings-muted {
+    color: #a8a8a8;
+  }
+}

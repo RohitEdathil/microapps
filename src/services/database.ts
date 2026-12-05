@@ -46,6 +46,11 @@ export async function runQueries(
   });
 }
 
+/** Deletes an app's live database; returns whether one existed. */
+export async function deleteAppDatabase(appId: string): Promise<boolean> {
+  return await invoke<boolean>("delete_app_database", { appId });
+}
+
 /**
  * Executes one database request from an app and returns its result.
  *

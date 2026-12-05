@@ -6,6 +6,7 @@ import { appRoute } from "../../router";
 import {
   listApps,
   openAppWindow,
+  openSettingsWindow,
   type App,
   type AppSortColumn,
 } from "../../services/apps";
@@ -199,6 +200,7 @@ function ListPage() {
 
                 <AppCardMenu
                   appName={app.name}
+                  onSettings={() => void openSettingsWindow(app.id)}
                   onRename={() => setEditingApp(app)}
                   onDelete={() => setPendingDelete(app)}
                 />

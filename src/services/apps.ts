@@ -64,6 +64,11 @@ export async function loadApp(appId: string): Promise<LoadedApp> {
   return await invoke<LoadedApp>("load_app", { appId });
 }
 
+/** Gets an app's metadata. */
+export async function getApp(appId: string): Promise<App> {
+  return await invoke<App>("get_app", { appId });
+}
+
 /**
  * Opens an app in its own window.
  *
@@ -71,4 +76,13 @@ export async function loadApp(appId: string): Promise<LoadedApp> {
  */
 export async function openAppWindow(appId: string): Promise<void> {
   await invoke<void>("open_app_window", { appId });
+}
+
+/** Opens an app's settings window, reusing it when already open. */
+export async function openSettingsWindow(
+  appId: string,
+  section?: string,
+  item?: string,
+): Promise<void> {
+  await invoke<void>("open_settings_window", { appId, section, item });
 }

@@ -41,12 +41,14 @@ src/
 ├── components/           Shared host UI components
 │   ├── Button/           Button variants + ref forwarding
 │   ├── Dialog/           Modal dialog and action contract
-│   └── Popover/          Controlled anchored popover
+│   ├── Popover/          Controlled anchored popover
+│   └── Toast/            Toast provider and notification view
 ├── icons/                Shared SVG icon components
 ├── pages/
 │   ├── ListPage/         App grid and create/delete flows
 │   │   └── components/   AppCardMenu, CreateAppDialog, DeleteAppDialog
-│   └── AppPage/          Sandboxed app iframe
+│   ├── AppPage/          Sandboxed app iframe
+│   └── SettingsPage/     App settings window (section switcher)
 └── services/
     ├── apps.ts           Typed wrappers around app Tauri commands
     ├── core.ts           Typed wrappers around runtime Tauri commands
@@ -109,13 +111,35 @@ local data, not source changes.
 
 - `App.tsx` is intentionally minimal: it calls `useRouter().getPage()` and
   renders the result, with the not-found markup kept locally.
-- Routing is hash-based in `src/router.ts`: `#/list` and
-  `#/app?appId=<id>`. The route table maps paths to components, and query
-  parameters become page props.
+- Routing is hash-based in `src/router.ts`: `#/list`, `#/app?appId=<id>`,
+  `#/session?appId=<id>` and
+  `#/settings?appId=<id>[&section=<section>][&item=<item>]`. The route table
+  maps paths to components, and query parameters become page props.
 - `PageProps` is `Record<string, string>`. Page components accept only string
   props and parse/validate anything else themselves.
 - `router.ts` must stay a `.ts` file. It uses `createElement(Page, props)`
   rather than JSX.
+
+### App settings windows
+
+- `SettingsPage` is served at `#/settings?...` in one window per app, opened
+  by `core::windows::open_settings`. The card menu and the
+  `open_settings_window` command open it; the `open_settings` MCP tool opens it
+  for agents.
+- Settings sections are sidebar entries. `general` has the name and description
+  controls (`name`, `description` items); `database` has `delete-database`.
+  The `section` and `item` props select and highlight them.
+- Each section is wrapped in `SettingsHighlightProvider` and renders its items
+  with `SettingsItem`. The provider scrolls the item with the matching id into
+  view and focuses it, and `SettingsItem` adds the shared
+  `settings-highlighted` class, so sections never manage highlight refs or
+  effects themselves.
+- Opening settings while its window is already open navigates it to the new
+  hash route instead of rebuilding the window. Each route carries a unique
+  `t` parameter, so the window always retargets even when the requested
+  section and item match a stale fragment.
+- The settings page deletes the app's live database through
+  `delete_app_database`. Session databases remain tied to the edit session.
 
 ### Change notifications
 
@@ -148,6 +172,9 @@ local data, not source changes.
 - Use `Popover` for anchored panels and menus. It is controlled with `open`
   and `onOpenChange`, takes a trigger render prop and handles outside clicks,
   focus loss and Escape.
+- Use `ToastProvider` (mounted in `main.tsx`) and `useToast()` for transient
+  status and error notifications. `showToast(message, { kind, duration })`
+  auto-dismisses after a per-kind delay; `kind: "error"` uses the alert role.
 - Icons live in `src/icons` as components accepting `SVGProps<SVGSVGElement>`
   and are exported from `src/icons/index.ts`. Add new icons there instead of
   inlining `<svg>` in pages.
@@ -217,6 +244,8 @@ local data, not source changes.
   `delete_database` removes a database. Both target the session database by
   default; `live: true` targets the app's database and requires explicit user
   consent.
+- The settings window's `database` section deletes the app's live database with
+  `delete_app_database`, then refreshes open app windows.
 
 ### Console capture
 
@@ -245,11 +274,12 @@ local data, not source changes.
   `create_app`, `update_app` and `delete_app`, the draft session lifecycle:
   `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
   `create_dir`, `list_dir`, `save_session` and `end_session`, the database
-  helpers `run_queries` and `delete_database`, and the skill helpers
-  `list_skills` and `load_skill`. Add new lifecycle operations to both the
-  service functions and `handlers/mcp.rs` so the surfaces stay in sync, and
-  call the `context.ui()` refresh methods so open windows refresh.
-  `apps::load`, `get_app_url` and `source_dir` remain internal helpers.
+  helpers `run_queries` and `delete_database`, the settings helper
+  `open_settings`, and the skill helpers `list_skills` and `load_skill`. Add
+  new lifecycle operations to both the service functions and
+  `handlers/mcp.rs` so the surfaces stay in sync, and call the `context.ui()`
+  refresh methods so open windows refresh. `apps::load`, `get_app_url` and
+  `source_dir` remain internal helpers.
 - `MicroappsServer` and its tool handlers live in `handlers/mcp.rs`;
   `core/mcp_server.rs` holds the `ServerHandler` impl, which declares
   capabilities, server instructions and the native skills/resources methods.

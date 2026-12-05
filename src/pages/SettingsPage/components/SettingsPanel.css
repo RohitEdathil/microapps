@@ -1,0 +1,34 @@
+.settings-panel {
+  padding: 1.4rem;
+  border: 1px solid rgba(15, 15, 15, 0.1);
+  border-radius: 14px;
+  background-color: #ffffff;
+}
+
+.settings-panel-header {
+  margin-bottom: 1.1rem;
+}
+
+.settings-panel-header h2 {
+  margin: 0 0 0.3rem;
+  font-size: 1.12rem;
+  text-align: left;
+}
+
+.settings-panel-header p {
+  margin: 0;
+  color: #5a5a5a;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings-panel {
+    border-color: #3a3a3a;
+    background-color: #1f1f1f;
+  }
+
+  .settings-panel-header p {
+    color: #b0b0b0;
+  }
+}

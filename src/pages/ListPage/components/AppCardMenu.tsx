@@ -7,11 +7,17 @@ import "./AppCardMenu.css";
 
 interface AppCardMenuProps {
   appName: string;
+  onSettings: () => void;
   onRename: () => void;
   onDelete: () => void;
 }
 
-function AppCardMenu({ appName, onRename, onDelete }: AppCardMenuProps) {
+function AppCardMenu({
+  appName,
+  onSettings,
+  onRename,
+  onDelete,
+}: AppCardMenuProps) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -34,6 +40,16 @@ function AppCardMenu({ appName, onRename, onDelete }: AppCardMenuProps) {
           </Button>
         )}
       >
+        <Button
+          role="menuitem"
+          className="app-card-menu-item"
+          onClick={() => {
+            setOpen(false);
+            onSettings();
+          }}
+        >
+          Settings
+        </Button>
         <Button
           role="menuitem"
           className="app-card-menu-item"

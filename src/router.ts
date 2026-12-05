@@ -3,18 +3,12 @@ import { createElement, useEffect, useState, type ComponentType } from "react";
 import AppPage from "./pages/AppPage";
 import ListPage from "./pages/ListPage";
 import SessionPage from "./pages/SessionPage";
+import SettingsPage from "./pages/SettingsPage";
 
 /**
  * Routing is hash-based, so Tauri's static asset serving never needs
  * server-side route handling.
  *
- * The URL fragment holds the route:
- *
- *   #/list
- *   #/app?appId=<app-id>
- *
- * The path selects the page from `routes`, and the query string is passed to
- * that page as string props.
  */
 export type PageProps = Record<string, string>;
 
@@ -22,6 +16,7 @@ const routes: Record<string, ComponentType<PageProps>> = {
   "/list": ListPage,
   "/app": AppPage,
   "/session": SessionPage,
+  "/settings": SettingsPage,
 };
 
 const DEFAULT_ROUTE = "/list";
@@ -53,7 +48,7 @@ export function useRouter() {
       }
 
       const props = Object.fromEntries(new URLSearchParams(query));
-      return createElement(Page, props);
+      return createElement(Page, { ...props, key: route });
     },
   };
 }
