@@ -747,6 +747,7 @@ mod tests {
                 database: DatabaseSettings {
                     agent_live_data_access_allowed: true,
                 },
+                ..AppSettings::default()
             },
         ))
         .expect("grant live access");

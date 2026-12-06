@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rmcp::{
     Json,
     handler::server::wrapper::Parameters,
@@ -14,6 +16,7 @@ use crate::{
         console::{self, ConsolePage},
         database::{self, QueryInput, QueryResult},
         editor::{self, DirEntry, GrepResult, Session},
+        network::{self as network_service, NetworkResponse},
         settings::{self, AppSettings},
         skills::{LoadedSkill, SkillSummary},
     },
@@ -94,6 +97,24 @@ struct RunQueriesParams {
     /// app's settings.
     #[serde(default)]
     live: bool,
+}
+
+/// Arguments for [`MicroappsServer::http_request`].
+#[derive(Debug, Deserialize, JsonSchema)]
+struct HttpRequestParams {
+    /// Id of the app, for example `microapp:<uuid>`.
+    app_id: String,
+    /// Absolute `http` or `https` URL to request.
+    url: String,
+    /// Request method such as `GET` or `POST`. Defaults to `GET`.
+    #[serde(default)]
+    method: Option<String>,
+    /// Request headers as name/value pairs.
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    /// Request body as text. Defaults to no body.
+    #[serde(default)]
+    body: Option<String>,
 }
 
 /// Arguments for [`MicroappsServer::delete_database`].
@@ -414,6 +435,29 @@ impl<R: Runtime> MicroappsServer<R> {
             true,
             params.queries,
             params.transaction,
+        )
+        .await
+        .map(Json)
+        .map_err(|error| error.to_string())
+    }
+
+    /// Sends an outbound HTTP request for an app.
+    #[tool(
+        description = "Send an HTTP request from an app to one of its allowed \
+                       domains. See the `app-network` skill for details.",
+        annotations(title = "HTTP request")
+    )]
+    async fn http_request(
+        &self,
+        Parameters(params): Parameters<HttpRequestParams>,
+    ) -> Result<Json<NetworkResponse>, String> {
+        network_service::request(
+            &self.context()?,
+            &params.app_id,
+            params.method.as_deref().unwrap_or("GET"),
+            &params.url,
+            &params.headers,
+            params.body.as_deref(),
         )
         .await
         .map(Json)
@@ -747,6 +791,7 @@ mod tests {
                 "end_session",
                 "get_settings",
                 "grep",
+                "http_request",
                 "list_apps",
                 "list_dir",
                 "list_skills",

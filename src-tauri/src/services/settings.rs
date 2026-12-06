@@ -8,7 +8,7 @@ use tokio::fs;
 
 use crate::{
     core::context::Context,
-    services::{apps::ensure_app_exists, database::DatabaseSettings},
+    services::{apps::ensure_app_exists, database::DatabaseSettings, network::NetworkSettings},
 };
 
 /// File inside an app directory that holds its settings.
@@ -19,6 +19,8 @@ pub const SETTINGS_FILE: &str = "settings.json";
 pub struct AppSettings {
     #[serde(default)]
     pub database: DatabaseSettings,
+    #[serde(default)]
+    pub network: NetworkSettings,
 }
 
 /// Reads an app's settings, defaulting every absent field.
@@ -39,6 +41,8 @@ pub async fn get(ctx: &Context, app_id: &str) -> io::Result<AppSettings> {
 
 /// Replaces an app's settings and returns the written values.
 pub async fn put(ctx: &Context, app_id: &str, settings: AppSettings) -> io::Result<AppSettings> {
+    settings.network.validate()?;
+
     let path = settings_path(ctx, app_id).await?;
     let contents = serde_json::to_string_pretty(&settings)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -64,6 +68,7 @@ mod tests {
     use crate::services::{
         apps::{APP_ID_PREFIX, SOURCE_DIRECTORY},
         database::DatabaseSettings,
+        network::NetworkSettings,
     };
     use uuid::Uuid;
 
@@ -94,6 +99,7 @@ mod tests {
         let settings = tauri::async_runtime::block_on(get(&ctx, &app_id)).expect("get settings");
 
         assert!(!settings.database.agent_live_data_access_allowed);
+        assert!(settings.network.allowed_domains.is_empty());
         assert!(
             !data_dir
                 .join("apps")
@@ -133,11 +139,15 @@ mod tests {
                 database: DatabaseSettings {
                     agent_live_data_access_allowed: true,
                 },
+                network: NetworkSettings {
+                    allowed_domains: vec!["api.example.com".to_owned()],
+                },
             },
         ))
         .expect("put settings");
 
         assert!(written.database.agent_live_data_access_allowed);
+        assert_eq!(written.network.allowed_domains, ["api.example.com"]);
 
         let loaded = tauri::async_runtime::block_on(get(&ctx, &app_id)).expect("get settings");
         assert_eq!(loaded, written);
@@ -146,6 +156,33 @@ mod tests {
         let contents = std_fs::read_to_string(path).expect("read settings file");
         assert!(contents.contains("\"database\": {"));
         assert!(contents.contains("\"agent_live_data_access_allowed\": true"));
+        assert!(contents.contains("\"network\": {"));
+        assert!(contents.contains("\"api.example.com\""));
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn rejects_invalid_network_patterns() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = Context::for_test(&data_dir);
+        let path = data_dir.join("apps").join(&app_id).join(SETTINGS_FILE);
+
+        let error = tauri::async_runtime::block_on(put(
+            &ctx,
+            &app_id,
+            AppSettings {
+                network: NetworkSettings {
+                    allowed_domains: vec!["*example.com".to_owned()],
+                },
+                ..AppSettings::default()
+            },
+        ))
+        .expect_err("invalid patterns must be rejected");
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(!path.exists(), "invalid settings must not be written");
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }

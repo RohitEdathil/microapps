@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use tauri::{AppHandle, Runtime, State, ipc::Invoke};
 
 use crate::core::{context::Context, windows};
@@ -6,6 +8,7 @@ use crate::services::{
     console::{self, ConsoleEventInput},
     database::{self, MigrationResult, QueryInput, QueryResult},
     editor::{self, Session},
+    network::{self as network_service, NetworkResponse},
     settings::{self as app_settings, AppSettings},
 };
 
@@ -22,6 +25,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         report_console_events,
         init_database,
         run_queries,
+        http_request,
+        http_domains_allowed,
         delete_app_database,
         get_app_settings,
         put_app_settings,
@@ -217,6 +222,40 @@ pub async fn run_queries(
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+/// Tauri command that sends an HTTP request for an app.
+#[tauri::command]
+pub async fn http_request(
+    app_id: String,
+    url: String,
+    method: Option<String>,
+    headers: Option<BTreeMap<String, String>>,
+    body: Option<String>,
+    context: State<'_, Context>,
+) -> Result<NetworkResponse, String> {
+    network_service::request(
+        context.inner(),
+        &app_id,
+        method.as_deref().unwrap_or("GET"),
+        &url,
+        &headers.unwrap_or_default(),
+        body.as_deref(),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Tauri command that checks hosts against an app's allowed domains.
+#[tauri::command]
+pub async fn http_domains_allowed(
+    app_id: String,
+    domains: Vec<String>,
+    context: State<'_, Context>,
+) -> Result<Vec<bool>, String> {
+    network_service::domains_allowed(context.inner(), &app_id, &domains)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Tauri command that deletes an app's live database.

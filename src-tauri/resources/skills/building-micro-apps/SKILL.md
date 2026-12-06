@@ -97,7 +97,8 @@ console.log(app?.name, app?.description);
 
 The runtime adds optional capabilities beyond the base bridge. If the app needs
 one, load its skill first: `app-databases` covers durable SQLite storage,
-migrations and the related development tools.
+migrations and the related development tools; `app-network` covers outbound
+network requests.
 
 ## Sandbox and CSP constraints
 
@@ -105,8 +106,10 @@ The app runs in an iframe with `sandbox="allow-scripts"`, so it has an opaque
 origin and is untrusted. A strict Content Security Policy is applied to every
 response.
 
-- **No network.** `fetch`, `XMLHttpRequest`, WebSockets, remote scripts, styles,
-  fonts, and images are blocked. Bundle every asset.
+- **No direct network.** `fetch`, `XMLHttpRequest`, WebSockets, remote scripts,
+  styles, fonts, and images are blocked. Bundle every asset. When an app needs
+  a remote API, use the optional `app-network` capability instead of calling the
+  browser APIs directly.
 - **No inline scripts.** Use external `.js` files only. Inline `<script>` blocks
   and `onclick="..."`-style attributes are blocked. Inline CSS and `<style>`
   blocks are allowed.
@@ -134,7 +137,9 @@ Before saving, confirm:
 - [ ] Every asset is local to the app, a `/platform/...` URL, or a data URL.
 - [ ] If the app persists data, it loads `database.js`, initializes migrations,
       and uses parameterized queries.
-- [ ] There is no network access, browser storage, popup, form submission, or
-      navigation.
+- [ ] If the app makes network requests, it loads `network.js`, uses
+      `window.microappsNetwork.fetch`, and the user knows which domains are needed.
+- [ ] There is no direct network access, browser storage, popup, form
+      submission, or navigation.
 - [ ] No inline scripts, `eval`, or Tauri APIs are used.
 - [ ] `read_console` shows no errors, and `save_session` succeeded.

@@ -5,6 +5,7 @@ import { SettingsHighlightProvider } from "./components/SettingsHighlight";
 import SettingsSidebar from "./components/SettingsSidebar";
 import DatabaseSection from "./sections/DatabaseSection/DatabaseSection";
 import GeneralSection from "./sections/GeneralSection/GeneralSection";
+import NetworkSection from "./sections/NetworkSection/NetworkSection";
 import "./SettingsPage.css";
 
 export interface SettingsSectionProps {
@@ -20,6 +21,7 @@ interface SettingsSection {
 const SECTIONS = [
   { id: "general", label: "General", Component: GeneralSection },
   { id: "database", label: "Database", Component: DatabaseSection },
+  { id: "network", label: "Network", Component: NetworkSection },
 ] as const satisfies readonly SettingsSection[];
 
 export type SectionId = (typeof SECTIONS)[number]["id"];

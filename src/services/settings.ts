@@ -7,9 +7,16 @@ export interface DatabaseSettings {
   agent_live_data_access_allowed: boolean;
 }
 
+/** Network-related app settings. */
+export interface NetworkSettings {
+  /** Hosts the app and agent may request, including `*` wildcards. */
+  allowed_domains: string[];
+}
+
 /** User-controlled settings for one app. */
 export interface AppSettings {
   database: DatabaseSettings;
+  network: NetworkSettings;
 }
 
 /** Reads an app's settings. */

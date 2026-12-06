@@ -1,6 +1,7 @@
 import type { App } from "./apps";
 import { ConsoleReporter, parseConsoleEvent } from "./console";
 import { executeDatabaseRequest } from "./database";
+import { executeHttpRequest } from "./network";
 
 /** Messages the host sends to the app. */
 type HostMessage =
@@ -35,6 +36,7 @@ const ERROR_MESSAGE = "microapps:error";
 
 const REQUEST_HANDLERS: Record<string, RequestHandler> = {
   database: executeDatabaseRequest,
+  network: executeHttpRequest,
 };
 
 /** Host-side `postMessage` bridge for one app iframe. */

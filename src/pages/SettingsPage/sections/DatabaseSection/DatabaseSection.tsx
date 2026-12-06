@@ -93,8 +93,7 @@ function DatabaseSection({ appId }: SettingsSectionProps) {
               <div className="settings-item-text">
                 <h3>Agent access to live data</h3>
                 <p>
-                  Allow the agent to read and modify the app's live database. Off
-                  by default.
+                  Allow the agent to read and modify the app's live database.
                 </p>
               </div>
 

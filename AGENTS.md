@@ -56,6 +56,7 @@ src/
     ├── core.ts           Typed wrappers around runtime Tauri commands
     ├── settings.ts       App settings wrappers and useAppSettings hook
     ├── bridge.ts         Host side of the app postMessage bridge
+    ├── network.ts        Outbound network request wrappers and bridge handler
     └── ui_events.ts      UI control event hook
 
 src-tauri/
@@ -79,6 +80,7 @@ src-tauri/
     │   ├── apps.rs   app lifecycle functions: list/create/update/delete/load
     │   ├── console.rs  bounded per-app console buffers
     │   ├── database.rs optional per-app SQLite databases, database settings and agent live-data enforcement
+    │   ├── network.rs   outbound network requests, domain allowlist and network settings
     │   ├── settings.rs per-app settings stored in settings.json
     │   ├── editor.rs draft-session functions: read/write/grep/save
     │   └── skills.rs bundled skill catalog and list/load helpers
@@ -132,7 +134,8 @@ local data, not source changes.
   `open_settings_window` command open it; the `open_settings` MCP tool opens it
   for agents.
 - Settings sections are sidebar entries. `general` has the name and description
-  controls (`name`, `description` items); `database` has `delete-database`.
+  controls (`name`, `description` items); `database` has
+  `agent-live-data-access` and `delete-database`; `network` has `allowed-domains`.
   The `section` and `item` props select and highlight them.
 - Each section is wrapped in `SettingsHighlightProvider` and renders its items
   with `SettingsItem`. The provider scrolls the item with the matching id into
@@ -265,6 +268,37 @@ local data, not source changes.
 - The settings window's `database` section deletes the app's live database with
   `delete_app_database`, then refreshes open app windows.
 
+### App network requests
+
+- `services/network.rs` owns outbound requests for apps and agents. The host
+  performs each request with `reqwest`, so the sandboxed iframe never needs
+  network access and the CSP keeps `connect-src 'none'`.
+- `network::NetworkSettings` is the app settings `network` scope. Its
+  `allowed_domains` list holds exact hosts such as `api.example.com` and
+  leading-`*.` subdomain patterns such as `*.example.com`, which match
+  subdomains at any depth but not the bare host. Entries must be bare hosts,
+  without a scheme, path or port. Requested hosts are canonicalized with the
+  `url` crate, so case, trailing dots and IDNs do not affect matching. An empty
+  list blocks every request. Patterns are validated when settings are written,
+  so invalid entries are rejected instead of being ignored at request time. The
+  settings window's `network` section edits the list at item `allowed-domains`.
+- The allowlist applies to the initial URL and to every redirect. Only `http`
+  and `https` URLs are allowed. Responses are capped at 10 MB and requests time
+  out after 30 seconds.
+- `resources/platform/scripts/network.js` is optional and exposes
+  `window.microappsNetwork` with `fetch(url, options)` and
+  `areDomainsAllowed(domains)`. It sends `network.*` requests through the
+  bridge; `src/services/bridge.ts` dispatches them through
+  `src/services/network.ts` to the `http_request` and `http_domains_allowed`
+  commands. `areDomainsAllowed()` checks hosts against the saved patterns with
+  the same matcher the host uses to enforce requests, so apps can validate at
+  startup without implementing wildcard matching.
+- The `http_request` MCP tool calls the same service and allowlist, so agents
+  cannot bypass the user's domains. There is no MCP tool that changes settings;
+  use `open_settings` at section `network`, item `allowed-domains`.
+- `app-network` documents the platform script, response shape and startup
+  validation for agents.
+
 ### App settings
 
 - `services/settings.rs` owns optional per-app settings in
@@ -305,9 +339,9 @@ local data, not source changes.
   `create_app`, `update_app` and `delete_app`, the draft session lifecycle:
   `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,
   `create_dir`, `list_dir`, `save_session` and `end_session`, the database
-  helpers `run_queries` and `delete_database`, the settings helpers
-  `get_settings` and `open_settings`, and the skill helpers `list_skills` and
-  `load_skill`. Add
+  helpers `run_queries` and `delete_database`, the HTTP helper `http_request`,
+  the settings helpers `get_settings` and `open_settings`, and the skill helpers
+  `list_skills` and `load_skill`. Add
   new lifecycle operations to both the service functions and
   `handlers/mcp.rs` so the surfaces stay in sync, and call the `context.ui()`
   refresh methods so open windows refresh. `apps::load`, `get_app_url` and
@@ -338,7 +372,8 @@ local data, not source changes.
   to `tower_http::services::ServeDir`.
 - `core/file_server.rs` also serves `/<platform-segment>/<rest>` from
   `resources/platform`. That route is shared by every app and holds
-  runtime-owned assets such as `scripts/bridge.js` and `scripts/database.js`.
+  runtime-owned assets such as `scripts/bridge.js`, `scripts/database.js` and
+  `scripts/network.js`.
   Apps reference them with root-relative URLs; keep platform assets out of app
   `src/` directories.
 - `ServeDir` handles traversal rejection, `index.html`, MIME types, ranges and
@@ -368,7 +403,8 @@ local data, not source changes.
   is created. It contains `metadata.json` and the `src/` skeleton, without a
   banner.
 - `platform` holds runtime-owned assets shared by every app, such as
-  `scripts/bridge.js`, `scripts/database.js` and `svg/default_banner.svg`. They
+  `scripts/bridge.js`, `scripts/database.js`, `scripts/network.js` and
+  `svg/default_banner.svg`. They
   are served by `core/file_server.rs` under `/platform/`, so they never live
   alongside agent-generated app code. Keep the bridge in sync with the host
   bridge in `src/services/bridge.ts`. The default banner is used when an app
@@ -380,12 +416,13 @@ local data, not source changes.
   through `skills/list`, `skills/get`, `resources/list`, `resources/read` and
   `resources/directory/read`. The `list_skills` and `load_skill` tools expose
   the same content to clients without native skill support. `building-micro-apps`
-  is the main workflow; `app-databases` documents the optional database API.
+  is the main workflow; `app-databases` documents the optional database API and
+  `app-network` documents the optional outbound network API.
 - The skills are the runtime's instructions for agents, so update the relevant
   `SKILL.md` alongside any change they describe: MCP tools and their
   descriptions, draft editing, app metadata, the base app template, platform
-  assets, the bridge, the CSP or sandbox, app databases, and the app card
-  banner.
+  assets, the bridge, the CSP or sandbox, app databases, outbound network, and
+  the app card banner.
 
 ## Conventions
 
@@ -428,7 +465,8 @@ local data, not source changes.
 ## Testing notes
 
 - Rust tests live in `src-tauri/src/core/file_server.rs`,
-  `src-tauri/src/services/apps.rs`, `src-tauri/src/services/editor.rs` and
+  `src-tauri/src/services/apps.rs`, `src-tauri/src/services/database.rs`,
+  `src-tauri/src/services/editor.rs`, `src-tauri/src/services/network.rs` and
   `src-tauri/src/services/settings.rs`, and create temporary data directories
   under the system temp directory. Build
   contexts with `Context::for_test(data_dir)`, which supplies the test base-app
