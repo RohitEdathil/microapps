@@ -1,6 +1,10 @@
 //! Outbound network requests restricted to user-approved domains.
 
-use std::{collections::BTreeMap, io, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io,
+    time::Duration,
+};
 
 use reqwest::{
     Method, Url,
@@ -13,32 +17,114 @@ use url::Host;
 
 use crate::{core::context::Context, services::settings};
 
+/// A user-configured secret, used through `{{secret:name}}` header placeholders.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NetworkSecret {
+    /// Name referenced by `{{secret:name}}` placeholders.
+    pub name: String,
+    /// Value substituted into request headers. Never returned to agents.
+    pub value: String,
+}
+
+/// An allowed host and the secrets that may be sent to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NetworkDomain {
+    /// Host the app and agent may request, for example `api.example.com` or
+    /// `*.example.com`.
+    pub domain: String,
+    /// Secrets the app may substitute into request headers for this host.
+    #[serde(default)]
+    pub secrets: Vec<NetworkSecret>,
+}
+
 /// Network-related app settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct NetworkSettings {
-    /// Hosts the app and agent may request, for example `api.example.com` or
-    /// `*.example.com`.
+    /// Hosts the app may request, each with the secrets allowed for it.
     #[serde(default)]
-    pub allowed_domains: Vec<String>,
+    pub domains: Vec<NetworkDomain>,
 }
 
 impl NetworkSettings {
-    /// Rejects allowed-domain patterns the matcher cannot interpret.
+    /// Rejects settings the request path cannot interpret safely.
     pub fn validate(&self) -> io::Result<()> {
-        for pattern in &self.allowed_domains {
-            if parse_pattern(pattern).is_none() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "`{pattern}` is not a valid allowed domain; use an exact host \
-                         or a leading `*.` subdomain pattern"
-                    ),
-                ));
+        let mut patterns = HashSet::new();
+        let mut names = HashSet::new();
+
+        for domain in &self.domains {
+            let pattern = parse_pattern(&domain.domain).ok_or_else(|| {
+                invalid_input(format!(
+                    "`{}` is not a valid allowed domain; use an exact host or a \
+                     leading `*.` subdomain pattern",
+                    domain.domain
+                ))
+            })?;
+
+            if !patterns.insert(pattern) {
+                return Err(invalid_input(format!(
+                    "domain `{}` is configured more than once",
+                    domain.domain
+                )));
+            }
+
+            for secret in &domain.secrets {
+                if !is_valid_secret_name(&secret.name) {
+                    return Err(invalid_input(format!(
+                        "`{}` is not a valid secret name; use letters, digits, `-` or \
+                         `_`",
+                        secret.name
+                    )));
+                }
+
+                if !names.insert(secret.name.as_str()) {
+                    return Err(invalid_input(format!(
+                        "secret `{}` is configured more than once",
+                        secret.name
+                    )));
+                }
+
+                if secret.value.is_empty() {
+                    return Err(invalid_input(format!(
+                        "secret `{}` must have a value",
+                        secret.name
+                    )));
+                }
+
+                HeaderValue::from_str(&secret.value).map_err(|_| {
+                    invalid_input(format!(
+                        "secret `{}` contains characters a request header cannot hold",
+                        secret.name
+                    ))
+                })?;
             }
         }
 
         Ok(())
     }
+
+    /// Returns the configured domain that matches a host.
+    fn find_matching_domain(&self, host: &str) -> Option<&NetworkDomain> {
+        find_matching_domain(&self.domains, host)
+    }
+}
+
+/// One domain and the secrets to check for it.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+pub struct NetworkDependency {
+    /// Host to check against the app's allowed domains.
+    pub domain: String,
+    /// Secret names to check against this domain.
+    #[serde(default)]
+    pub secrets: Vec<String>,
+}
+
+/// Which requested dependencies are configured.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct NetworkDependencyResult {
+    /// Whether the domain is allowed.
+    pub domain: bool,
+    /// One result per requested secret name, in order.
+    pub secrets: Vec<bool>,
 }
 
 /// Result of an outbound network request.
@@ -67,6 +153,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Redirects followed before the request fails.
 const MAX_REDIRECTS: usize = 10;
 
+/// Delimiters around a secret placeholder in a header value.
+const SECRET_PLACEHOLDER_PREFIX: &str = "{{secret:";
+const SECRET_PLACEHOLDER_SUFFIX: &str = "}}";
+
 /// Sends one network request if its host is allowed by the app's settings.
 pub async fn request(
     ctx: &Context,
@@ -76,18 +166,18 @@ pub async fn request(
     headers: &BTreeMap<String, String>,
     body: Option<&str>,
 ) -> io::Result<NetworkResponse> {
-    let settings = settings::get(ctx, app_id).await?;
-    let allowed_domains = settings.network.allowed_domains;
+    let settings = settings::get(ctx, app_id, true).await?;
+    let domains = settings.network.domains;
     let url = parse_url(url)?;
     let host = url
         .host_str()
-        .ok_or_else(|| invalid_input("the request URL has no host"))?;
-
-    ensure_allowed(host, &allowed_domains)?;
+        .ok_or_else(|| invalid_input("the request URL has no host"))?
+        .to_owned();
+    let domain = find_matching_domain(&domains, &host).ok_or_else(|| not_allowed(&host))?;
 
     let method = parse_method(method)?;
-    let headers = parse_headers(headers)?;
-    let client = build_client(allowed_domains);
+    let (headers, uses_secrets) = parse_headers(headers, domain)?;
+    let client = build_client(domains, uses_secrets.then_some(host));
 
     let mut builder = client.request(method, url).headers(headers);
 
@@ -129,57 +219,73 @@ pub async fn request(
     })
 }
 
-/// Checks which hosts match an app's allowed domain patterns.
-pub async fn domains_allowed(
+/// Checks which requested domains and secrets are configured for an app.
+pub async fn check_dependencies(
     ctx: &Context,
     app_id: &str,
-    domains: &[String],
-) -> io::Result<Vec<bool>> {
-    let settings = settings::get(ctx, app_id).await?;
+    dependencies: &[NetworkDependency],
+) -> io::Result<Vec<NetworkDependencyResult>> {
+    let settings = settings::get(ctx, app_id, false).await?;
+    let network = settings.network;
 
-    Ok(domains
+    Ok(dependencies
         .iter()
-        .map(|domain| is_allowed(domain, &settings.network.allowed_domains))
+        .map(|dependency| {
+            let domain = network.find_matching_domain(&dependency.domain);
+            let secrets = dependency
+                .secrets
+                .iter()
+                .map(|name| {
+                    domain.is_some_and(|domain| {
+                        domain.secrets.iter().any(|secret| secret.name == *name)
+                    })
+                })
+                .collect();
+
+            NetworkDependencyResult {
+                domain: domain.is_some(),
+                secrets,
+            }
+        })
         .collect())
 }
 
-/// Rejects a host unless it matches one of the allowed domain patterns.
-pub fn ensure_allowed(host: &str, allowed_domains: &[String]) -> io::Result<()> {
-    if is_allowed(host, allowed_domains) {
-        return Ok(());
-    }
+/// Returns the configured domain that matches a host.
+fn find_matching_domain<'a>(domains: &'a [NetworkDomain], host: &str) -> Option<&'a NetworkDomain> {
+    let host = canonical_host(host)?;
 
-    Err(io::Error::new(
+    domains
+        .iter()
+        .find(|domain| pattern_matches(&host, &domain.domain))
+}
+
+/// Returns whether a canonical host matches an allowed pattern.
+fn pattern_matches(host: &str, pattern: &str) -> bool {
+    // Settings writes validate patterns; ignore any invalid entries left by
+    // manual edits, but never match them.
+    match parse_pattern(pattern) {
+        Some(DomainPattern::Exact(domain)) => host == domain,
+        Some(DomainPattern::Subdomains(base)) => {
+            host.len() > base.len()
+                && host.ends_with(&base)
+                && host.as_bytes()[host.len() - base.len() - 1] == b'.'
+        }
+        None => false,
+    }
+}
+
+fn not_allowed(host: &str) -> io::Error {
+    io::Error::new(
         io::ErrorKind::PermissionDenied,
         format!(
-            "host `{host}` is not allowed. Ask the user to add it in the app's network \
-             settings; see the `app-network` skill for details."
+            "host `{host}` is not allowed. See the `app-network` skill for details."
         ),
-    ))
+    )
 }
 
-/// Returns whether a host matches any allowed pattern.
-fn is_allowed(host: &str, allowed_domains: &[String]) -> bool {
-    let Some(host) = canonical_host(host) else {
-        return false;
-    };
+fn build_client(domains: Vec<NetworkDomain>, secret_host: Option<String>) -> reqwest::Client {
+    let secret_host = secret_host.and_then(|host| canonical_host(&host));
 
-    allowed_domains
-        .iter()
-        // Settings writes validate patterns; ignore any invalid entries left by
-        // manual edits, but never match them.
-        .filter_map(|pattern| parse_pattern(pattern))
-        .any(|pattern| match pattern {
-            DomainPattern::Exact(domain) => host == domain,
-            DomainPattern::Subdomains(base) => {
-                host.len() > base.len()
-                    && host.ends_with(&base)
-                    && host.as_bytes()[host.len() - base.len() - 1] == b'.'
-            }
-        })
-}
-
-fn build_client(allowed_domains: Vec<String>) -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .redirect(Policy::custom(move |attempt| {
@@ -187,16 +293,29 @@ fn build_client(allowed_domains: Vec<String>) -> reqwest::Client {
                 return attempt.error("too many redirects");
             }
 
-            let allowed = attempt
-                .url()
-                .host_str()
-                .is_some_and(|host| ensure_allowed(host, &allowed_domains).is_ok());
+            let host = attempt.url().host_str();
+            let allowed = host
+                .and_then(|host| find_matching_domain(&domains, host))
+                .is_some();
 
-            if allowed {
-                attempt.follow()
-            } else {
-                attempt.error("redirect target is not an allowed domain")
+            if !allowed {
+                return attempt.error("redirect target is not an allowed domain");
             }
+
+            if let Some(secret_host) = &secret_host {
+                let same_host = host
+                    .and_then(canonical_host)
+                    .is_some_and(|host| &host == secret_host);
+
+                if !same_host {
+                    return attempt.error(
+                        "redirects to another host are not followed when the request uses \
+                         secrets",
+                    );
+                }
+            }
+
+            attempt.follow()
         }))
         .build()
         .expect("network client configuration is valid")
@@ -228,20 +347,65 @@ fn parse_method(value: &str) -> io::Result<Method> {
         .map_err(|error| invalid_input(format!("invalid request method: {error}")))
 }
 
-fn parse_headers(headers: &BTreeMap<String, String>) -> io::Result<HeaderMap> {
+fn parse_headers(
+    headers: &BTreeMap<String, String>,
+    domain: &NetworkDomain,
+) -> io::Result<(HeaderMap, bool)> {
     let mut result = HeaderMap::with_capacity(headers.len());
+    let mut uses_secrets = false;
 
     for (name, value) in headers {
         let name = HeaderName::from_bytes(name.trim().as_bytes())
             .map_err(|error| invalid_input(format!("invalid header name `{name}`: {error}")))?;
-        let value = HeaderValue::from_str(value).map_err(|error| {
+        let (value, resolved) = resolve_secrets(value, domain)?;
+        let value = HeaderValue::from_str(&value).map_err(|error| {
             invalid_input(format!("invalid value for header `{name}`: {error}"))
         })?;
 
+        uses_secrets |= resolved;
         result.append(name, value);
     }
 
-    Ok(result)
+    Ok((result, uses_secrets))
+}
+
+/// Replaces `{{secret:name}}` placeholders in one header value.
+fn resolve_secrets(value: &str, domain: &NetworkDomain) -> io::Result<(String, bool)> {
+    let mut resolved = String::with_capacity(value.len());
+    let mut remaining = value;
+    let mut used = false;
+
+    while let Some(start) = remaining.find(SECRET_PLACEHOLDER_PREFIX) {
+        resolved.push_str(&remaining[..start]);
+
+        let after_prefix = &remaining[start + SECRET_PLACEHOLDER_PREFIX.len()..];
+        let end = after_prefix
+            .find(SECRET_PLACEHOLDER_SUFFIX)
+            .ok_or_else(|| invalid_input("a `{{secret:` placeholder is missing its `}}`"))?;
+        let name = after_prefix[..end].trim();
+
+        let secret = domain
+            .secrets
+            .iter()
+            .find(|secret| secret.name == name)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "secret `{name}` is not configured for domain `{}`.",
+                        domain.domain
+                    ),
+                )
+            })?;
+
+        resolved.push_str(&secret.value);
+        used = true;
+        remaining = &after_prefix[end + SECRET_PLACEHOLDER_SUFFIX.len()..];
+    }
+
+    resolved.push_str(remaining);
+
+    Ok((resolved, used))
 }
 
 fn response_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
@@ -263,6 +427,7 @@ fn response_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
 }
 
 /// A parsed allowed-domain pattern.
+#[derive(PartialEq, Eq, Hash)]
 enum DomainPattern {
     /// Matches one exact host.
     Exact(String),
@@ -282,6 +447,15 @@ fn parse_pattern(value: &str) -> Option<DomainPattern> {
     } else {
         canonical_host(value).map(DomainPattern::Exact)
     }
+}
+
+/// Returns whether a name can be referenced from a secret placeholder.
+fn is_valid_secret_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 /// Extracts a canonical bare host, rejecting schemes, paths and ports.
@@ -306,39 +480,68 @@ fn invalid_input(message: impl Into<String>) -> io::Error {
 mod tests {
     use super::*;
 
+    fn domains(patterns: &[&str]) -> Vec<NetworkDomain> {
+        patterns
+            .iter()
+            .map(|pattern| NetworkDomain {
+                domain: (*pattern).to_owned(),
+                secrets: vec![],
+            })
+            .collect()
+    }
+
     #[test]
     fn matches_exact_and_subdomain_patterns() {
-        let allowed = vec![
-            "api.example.com".to_owned(),
-            "*.example.org".to_owned(),
-            "docs.example.net".to_owned(),
-        ];
+        let allowed = domains(&["api.example.com", "*.example.org", "docs.example.net"]);
 
-        assert!(ensure_allowed("api.example.com", &allowed).is_ok());
-        assert!(ensure_allowed("API.EXAMPLE.COM.", &allowed).is_ok());
-        assert!(ensure_allowed("a.example.org", &allowed).is_ok());
-        assert!(ensure_allowed("a.b.example.org", &allowed).is_ok());
-        assert!(ensure_allowed("docs.example.net", &allowed).is_ok());
-        assert!(ensure_allowed("example.org", &allowed).is_err());
-        assert!(ensure_allowed("example.com", &allowed).is_err());
-        assert!(ensure_allowed("evil.com", &allowed).is_err());
+        assert!(find_matching_domain(&allowed, "api.example.com").is_some());
+        assert!(find_matching_domain(&allowed, "API.EXAMPLE.COM.").is_some());
+        assert!(find_matching_domain(&allowed, "a.example.org").is_some());
+        assert!(find_matching_domain(&allowed, "a.b.example.org").is_some());
+        assert!(find_matching_domain(&allowed, "docs.example.net").is_some());
+        assert!(find_matching_domain(&allowed, "example.org").is_none());
+        assert!(find_matching_domain(&allowed, "example.com").is_none());
+        assert!(find_matching_domain(&allowed, "evil.com").is_none());
     }
 
     #[test]
     fn only_a_leading_wildcard_is_supported() {
-        assert!(ensure_allowed("evilexample.com", &["*example.com".to_owned()]).is_err());
-        assert!(ensure_allowed("api.example.com", &["api.*.example.com".to_owned()]).is_err());
-        assert!(ensure_allowed("anything.com", &["*".to_owned()]).is_err());
-        assert!(ensure_allowed("example.com", &["*.".to_owned()]).is_err());
+        assert!(find_matching_domain(&domains(&["*example.com"]), "evilexample.com").is_none());
+        assert!(
+            find_matching_domain(&domains(&["api.*.example.com"]), "api.example.com").is_none()
+        );
+        assert!(find_matching_domain(&domains(&["*"]), "anything.com").is_none());
+        assert!(find_matching_domain(&domains(&["*."]), "example.com").is_none());
+    }
+
+    fn network_with_secret(domain: &str, name: &str, value: &str) -> NetworkSettings {
+        NetworkSettings {
+            domains: vec![NetworkDomain {
+                domain: domain.to_owned(),
+                secrets: vec![NetworkSecret {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                }],
+            }],
+        }
     }
 
     #[test]
     fn validates_patterns_before_they_are_saved() {
         let valid = NetworkSettings {
-            allowed_domains: vec![
-                "api.example.com".to_owned(),
-                "*.example.org".to_owned(),
-                "docs.example.net".to_owned(),
+            domains: vec![
+                NetworkDomain {
+                    domain: "api.example.com".to_owned(),
+                    secrets: vec![],
+                },
+                NetworkDomain {
+                    domain: "*.example.org".to_owned(),
+                    secrets: vec![],
+                },
+                NetworkDomain {
+                    domain: "docs.example.net".to_owned(),
+                    secrets: vec![],
+                },
             ],
         };
         assert!(valid.validate().is_ok());
@@ -353,7 +556,10 @@ mod tests {
             "api.example.com:8443",
         ] {
             let settings = NetworkSettings {
-                allowed_domains: vec![invalid.to_owned()],
+                domains: vec![NetworkDomain {
+                    domain: invalid.to_owned(),
+                    secrets: vec![],
+                }],
             };
             let error = settings
                 .validate()
@@ -363,14 +569,163 @@ mod tests {
     }
 
     #[test]
-    fn canonicalizes_hosts_and_patterns() {
-        assert!(ensure_allowed("münich.com", &["münich.com".to_owned()]).is_ok());
-        assert!(ensure_allowed("API.Example.COM", &["api.example.com".to_owned()]).is_ok());
-        assert!(ensure_allowed("API.Example.COM.", &["api.example.com".to_owned()]).is_ok());
+    fn rejects_duplicate_domains() {
+        let settings = NetworkSettings {
+            domains: vec![
+                NetworkDomain {
+                    domain: "api.example.com".to_owned(),
+                    secrets: vec![],
+                },
+                NetworkDomain {
+                    domain: "api.example.com".to_owned(),
+                    secrets: vec![],
+                },
+            ],
+        };
+
+        assert_eq!(
+            settings
+                .validate()
+                .expect_err("duplicate domains must be rejected")
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]
-    fn checks_saved_domains_for_an_app() {
+    fn validates_secrets_before_they_are_saved() {
+        let valid = network_with_secret("api.github.com", "github-token", "abc123");
+        assert!(valid.validate().is_ok());
+
+        for invalid in [
+            NetworkSecret {
+                name: String::new(),
+                value: "abc".to_owned(),
+            },
+            NetworkSecret {
+                name: "has space".to_owned(),
+                value: "abc".to_owned(),
+            },
+            NetworkSecret {
+                name: "has.dot".to_owned(),
+                value: "abc".to_owned(),
+            },
+            NetworkSecret {
+                name: "token".to_owned(),
+                value: String::new(),
+            },
+            NetworkSecret {
+                name: "token".to_owned(),
+                value: "line\nbreak".to_owned(),
+            },
+        ] {
+            let settings = NetworkSettings {
+                domains: vec![NetworkDomain {
+                    domain: "api.example.com".to_owned(),
+                    secrets: vec![invalid],
+                }],
+            };
+            let error = settings
+                .validate()
+                .expect_err("invalid secrets must be rejected");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+
+        let duplicates = NetworkSettings {
+            domains: vec![
+                NetworkDomain {
+                    domain: "api.example.com".to_owned(),
+                    secrets: vec![NetworkSecret {
+                        name: "token".to_owned(),
+                        value: "one".to_owned(),
+                    }],
+                },
+                NetworkDomain {
+                    domain: "api.example.org".to_owned(),
+                    secrets: vec![NetworkSecret {
+                        name: "token".to_owned(),
+                        value: "two".to_owned(),
+                    }],
+                },
+            ],
+        };
+        assert_eq!(
+            duplicates
+                .validate()
+                .expect_err("duplicate names must be rejected")
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    fn resolves_secret_placeholders_in_header_values() {
+        let network = network_with_secret("api.example.com", "token", "abc123");
+
+        let (value, used) = resolve_secrets(
+            "Bearer {{secret:token}} and {{secret: token}}",
+            &network.domains[0],
+        )
+        .expect("resolve secret");
+
+        assert_eq!(value, "Bearer abc123 and abc123");
+        assert!(used);
+    }
+
+    #[test]
+    fn substitutes_secrets_when_building_request_headers() {
+        let network = network_with_secret("api.example.com", "token", "abc123");
+        let headers = BTreeMap::from([(
+            "authorization".to_owned(),
+            "Bearer {{secret:token}}".to_owned(),
+        )]);
+
+        let (headers, used) = parse_headers(&headers, &network.domains[0]).expect("build headers");
+
+        assert_eq!(headers["authorization"], "Bearer abc123");
+        assert!(used);
+    }
+
+    #[test]
+    fn rejects_missing_or_foreign_secrets() {
+        let network = network_with_secret("api.example.com", "token", "abc123");
+        let domain = &network.domains[0];
+        let other = NetworkDomain {
+            domain: "evil.com".to_owned(),
+            secrets: vec![],
+        };
+
+        let missing =
+            resolve_secrets("Bearer {{secret:other}}", domain).expect_err("missing secret");
+        assert_eq!(missing.kind(), io::ErrorKind::PermissionDenied);
+
+        let foreign =
+            resolve_secrets("Bearer {{secret:token}}", &other).expect_err("foreign secret");
+        assert_eq!(foreign.kind(), io::ErrorKind::PermissionDenied);
+
+        let unterminated =
+            resolve_secrets("Bearer {{secret:token", domain).expect_err("unterminated placeholder");
+        assert_eq!(unterminated.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn leaves_values_without_placeholders_unchanged() {
+        let (value, used) =
+            resolve_secrets("Bearer literal", &NetworkDomain::default()).expect("no placeholders");
+
+        assert_eq!(value, "Bearer literal");
+        assert!(!used);
+    }
+
+    #[test]
+    fn canonicalizes_hosts_and_patterns() {
+        assert!(find_matching_domain(&domains(&["münich.com"]), "münich.com").is_some());
+        assert!(find_matching_domain(&domains(&["api.example.com"]), "API.Example.COM").is_some());
+        assert!(find_matching_domain(&domains(&["api.example.com"]), "API.Example.COM.").is_some());
+    }
+
+    #[test]
+    fn checks_saved_network_dependencies_for_an_app() {
         use std::fs as std_fs;
 
         use uuid::Uuid;
@@ -396,33 +751,63 @@ mod tests {
             &app_id,
             AppSettings {
                 network: NetworkSettings {
-                    allowed_domains: vec!["*.example.com".to_owned()],
+                    domains: vec![NetworkDomain {
+                        domain: "*.example.com".to_owned(),
+                        secrets: vec![NetworkSecret {
+                            name: "example-token".to_owned(),
+                            value: "s3cret".to_owned(),
+                        }],
+                    }],
                 },
                 ..AppSettings::default()
             },
         ))
         .expect("put settings");
 
-        let checked = tauri::async_runtime::block_on(domains_allowed(
+        let checked = tauri::async_runtime::block_on(check_dependencies(
             &ctx,
             &app_id,
             &[
-                "api.example.com".to_owned(),
-                "example.com".to_owned(),
-                "evil.com".to_owned(),
+                NetworkDependency {
+                    domain: "api.example.com".to_owned(),
+                    secrets: vec!["example-token".to_owned(), "missing".to_owned()],
+                },
+                NetworkDependency {
+                    domain: "example.com".to_owned(),
+                    secrets: vec!["example-token".to_owned()],
+                },
+                NetworkDependency {
+                    domain: "evil.com".to_owned(),
+                    secrets: vec![],
+                },
             ],
         ))
-        .expect("check domains");
+        .expect("check dependencies");
 
-        assert_eq!(checked, [true, false, false]);
+        assert_eq!(
+            checked,
+            [
+                NetworkDependencyResult {
+                    domain: true,
+                    secrets: vec![true, false],
+                },
+                NetworkDependencyResult {
+                    domain: false,
+                    secrets: vec![false],
+                },
+                NetworkDependencyResult {
+                    domain: false,
+                    secrets: vec![],
+                },
+            ]
+        );
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
 
     #[test]
     fn an_empty_allowlist_blocks_every_host() {
-        let error = ensure_allowed("example.com", &[]).expect_err("blocked");
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(find_matching_domain(&[], "example.com").is_none());
     }
 
     #[test]

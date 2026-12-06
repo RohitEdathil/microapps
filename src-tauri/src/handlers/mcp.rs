@@ -109,7 +109,8 @@ struct HttpRequestParams {
     /// Request method such as `GET` or `POST`. Defaults to `GET`.
     #[serde(default)]
     method: Option<String>,
-    /// Request headers as name/value pairs.
+    /// Request headers as name/value pairs. Values may use `{{secret:name}}`
+    /// placeholders for user-configured secrets.
     #[serde(default)]
     headers: BTreeMap<String, String>,
     /// Request body as text. Defaults to no body.
@@ -493,7 +494,7 @@ impl<R: Runtime> MicroappsServer<R> {
         &self,
         Parameters(params): Parameters<AppIdParams>,
     ) -> Result<Json<AppSettings>, String> {
-        settings::get(&self.context()?, &params.app_id)
+        settings::get(&self.context()?, &params.app_id, false)
             .await
             .map(Json)
             .map_err(|error| error.to_string())

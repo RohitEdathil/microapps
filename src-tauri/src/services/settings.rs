@@ -24,19 +24,29 @@ pub struct AppSettings {
 }
 
 /// Reads an app's settings, defaulting every absent field.
-pub async fn get(ctx: &Context, app_id: &str) -> io::Result<AppSettings> {
+pub async fn get(ctx: &Context, app_id: &str, show_secrets: bool) -> io::Result<AppSettings> {
     let path = settings_path(ctx, app_id).await?;
 
-    match fs::read_to_string(&path).await {
+    let mut settings = match fs::read_to_string(&path).await {
         Ok(contents) => serde_json::from_str(&contents).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("invalid settings for app `{app_id}`: {error}"),
             )
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(AppSettings::default()),
-        Err(error) => Err(error),
+        })?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => AppSettings::default(),
+        Err(error) => return Err(error),
+    };
+
+    if !show_secrets {
+        for domain in &mut settings.network.domains {
+            for secret in &mut domain.secrets {
+                secret.value.clear();
+            }
+        }
     }
+
+    Ok(settings)
 }
 
 /// Replaces an app's settings and returns the written values.
@@ -68,7 +78,7 @@ mod tests {
     use crate::services::{
         apps::{APP_ID_PREFIX, SOURCE_DIRECTORY},
         database::DatabaseSettings,
-        network::NetworkSettings,
+        network::{NetworkDomain, NetworkSecret, NetworkSettings},
     };
     use uuid::Uuid;
 
@@ -96,10 +106,11 @@ mod tests {
         let app_id = add_app(&data_dir);
         let ctx = Context::for_test(&data_dir);
 
-        let settings = tauri::async_runtime::block_on(get(&ctx, &app_id)).expect("get settings");
+        let settings =
+            tauri::async_runtime::block_on(get(&ctx, &app_id, true)).expect("get settings");
 
         assert!(!settings.database.agent_live_data_access_allowed);
-        assert!(settings.network.allowed_domains.is_empty());
+        assert!(settings.network.domains.is_empty());
         assert!(
             !data_dir
                 .join("apps")
@@ -120,7 +131,8 @@ mod tests {
 
         std_fs::write(&path, r#"{"database":{}}"#).expect("write settings");
 
-        let settings = tauri::async_runtime::block_on(get(&ctx, &app_id)).expect("get settings");
+        let settings =
+            tauri::async_runtime::block_on(get(&ctx, &app_id, true)).expect("get settings");
         assert!(!settings.database.agent_live_data_access_allowed);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
@@ -140,16 +152,20 @@ mod tests {
                     agent_live_data_access_allowed: true,
                 },
                 network: NetworkSettings {
-                    allowed_domains: vec!["api.example.com".to_owned()],
+                    domains: vec![NetworkDomain {
+                        domain: "api.example.com".to_owned(),
+                        secrets: vec![],
+                    }],
                 },
             },
         ))
         .expect("put settings");
 
         assert!(written.database.agent_live_data_access_allowed);
-        assert_eq!(written.network.allowed_domains, ["api.example.com"]);
+        assert_eq!(written.network.domains[0].domain, "api.example.com");
 
-        let loaded = tauri::async_runtime::block_on(get(&ctx, &app_id)).expect("get settings");
+        let loaded =
+            tauri::async_runtime::block_on(get(&ctx, &app_id, true)).expect("get settings");
         assert_eq!(loaded, written);
 
         let path = data_dir.join("apps").join(&app_id).join(SETTINGS_FILE);
@@ -158,6 +174,42 @@ mod tests {
         assert!(contents.contains("\"agent_live_data_access_allowed\": true"));
         assert!(contents.contains("\"network\": {"));
         assert!(contents.contains("\"api.example.com\""));
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn redacts_secret_values_unless_requested() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = Context::for_test(&data_dir);
+
+        tauri::async_runtime::block_on(put(
+            &ctx,
+            &app_id,
+            AppSettings {
+                network: NetworkSettings {
+                    domains: vec![NetworkDomain {
+                        domain: "api.example.com".to_owned(),
+                        secrets: vec![NetworkSecret {
+                            name: "token".to_owned(),
+                            value: "abc123".to_owned(),
+                        }],
+                    }],
+                },
+                ..AppSettings::default()
+            },
+        ))
+        .expect("put settings");
+
+        let redacted =
+            tauri::async_runtime::block_on(get(&ctx, &app_id, false)).expect("get settings");
+        assert_eq!(redacted.network.domains[0].domain, "api.example.com");
+        assert_eq!(redacted.network.domains[0].secrets[0].name, "token");
+        assert!(redacted.network.domains[0].secrets[0].value.is_empty());
+
+        let full = tauri::async_runtime::block_on(get(&ctx, &app_id, true)).expect("get settings");
+        assert_eq!(full.network.domains[0].secrets[0].value, "abc123");
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
@@ -174,7 +226,10 @@ mod tests {
             &app_id,
             AppSettings {
                 network: NetworkSettings {
-                    allowed_domains: vec!["*example.com".to_owned()],
+                    domains: vec![NetworkDomain {
+                        domain: "*example.com".to_owned(),
+                        secrets: vec![],
+                    }],
                 },
                 ..AppSettings::default()
             },
@@ -194,10 +249,12 @@ mod tests {
         let ctx = Context::for_test(&data_dir);
         let unknown = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
 
-        let error = tauri::async_runtime::block_on(get(&ctx, &unknown)).expect_err("unknown app");
+        let error =
+            tauri::async_runtime::block_on(get(&ctx, &unknown, false)).expect_err("unknown app");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
 
-        let error = tauri::async_runtime::block_on(get(&ctx, "not-an-app-id")).expect_err("id");
+        let error =
+            tauri::async_runtime::block_on(get(&ctx, "not-an-app-id", false)).expect_err("id");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");

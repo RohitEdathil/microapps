@@ -139,6 +139,8 @@ Before saving, confirm:
       and uses parameterized queries.
 - [ ] If the app makes network requests, it loads `network.js`, uses
       `window.microappsNetwork.fetch`, and the user knows which domains are needed.
+- [ ] API credentials use `{{secret:name}}` placeholders in headers, and no
+      secret value appears in app files or logs.
 - [ ] There is no direct network access, browser storage, popup, form
       submission, or navigation.
 - [ ] No inline scripts, `eval`, or Tauri APIs are used.

@@ -7,10 +7,26 @@ export interface DatabaseSettings {
   agent_live_data_access_allowed: boolean;
 }
 
+/** A secret the app may substitute into request headers. */
+export interface NetworkSecret {
+  /** Name referenced by `{{secret:name}}` placeholders. */
+  name: string;
+  /** Secret value, only shown in the host UI. */
+  value: string;
+}
+
+/** An allowed host and the secrets that may be sent to it. */
+export interface NetworkDomain {
+  /** Host the app and agent may request, including a leading `*.` pattern. */
+  domain: string;
+  /** Secrets the app may substitute into request headers for this host. */
+  secrets: NetworkSecret[];
+}
+
 /** Network-related app settings. */
 export interface NetworkSettings {
-  /** Hosts the app and agent may request, including `*` wildcards. */
-  allowed_domains: string[];
+  /** Hosts the app may request, each with the secrets allowed for it. */
+  domains: NetworkDomain[];
 }
 
 /** User-controlled settings for one app. */

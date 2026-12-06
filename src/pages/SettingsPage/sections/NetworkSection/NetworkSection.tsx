@@ -1,18 +1,23 @@
-import { useState, type SubmitEvent } from "react";
+import { useState } from "react";
 
-import Button from "../../../../components/Button";
 import ErrorState from "../../../../components/ErrorState";
 import { useToast } from "../../../../components/Toast";
-import { TrashIcon } from "../../../../icons";
-import { useAppSettings } from "../../../../services/settings";
+import {
+  useAppSettings,
+  type NetworkDomain,
+  type NetworkSettings,
+} from "../../../../services/settings";
 import type { SettingsSectionProps } from "../../SettingsPage";
-import { SettingsItem } from "../../components/SettingsHighlight";
 import SettingsPanel from "../../components/SettingsPanel";
-import "./NetworkSection.css";
+import NetworkDomainDialog from "./components/NetworkDomainDialog";
+import NetworkDomainTable from "./components/NetworkDomainTable";
+
+/** `"new"` to add a domain, an existing domain to edit it, or null to close. */
+type DomainEditor = NetworkDomain | "new" | null;
 
 function NetworkSection({ appId }: SettingsSectionProps) {
   const { showToast } = useToast();
-  const [draft, setDraft] = useState("");
+  const [editor, setEditor] = useState<DomainEditor>(null);
   const {
     settings,
     loading: settingsLoading,
@@ -21,119 +26,91 @@ function NetworkSection({ appId }: SettingsSectionProps) {
     save: saveSettings,
   } = useAppSettings(appId);
 
-  const domains = settings?.network.allowed_domains ?? [];
+  const domains = settings?.network.domains ?? [];
   const disabled = settingsLoading || settingsSaving || settings === null;
 
-  async function updateDomains(next: string[]) {
+  async function updateNetwork(next: NetworkSettings): Promise<boolean> {
     if (!settings || settingsSaving) {
-      return;
+      return false;
     }
 
     try {
-      await saveSettings({
-        ...settings,
-        network: {
-          ...settings.network,
-          allowed_domains: next,
-        },
-      });
+      await saveSettings({ ...settings, network: next });
+      return true;
     } catch (cause) {
       showToast(String(cause), { kind: "error" });
+      return false;
     }
   }
 
-  async function handleAdd(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    const domain = draft.trim();
-
-    if (!domain || disabled) {
-      return;
+  async function updateDomains(next: NetworkDomain[]): Promise<boolean> {
+    if (!settings) {
+      return false;
     }
 
-    if (domains.includes(domain)) {
-      setDraft("");
-      return;
-    }
-
-    await updateDomains([...domains, domain]);
-    setDraft("");
+    return await updateNetwork({ ...settings.network, domains: next });
   }
 
-  async function handleRemove(domain: string) {
+  async function handleSaveDomain(domain: NetworkDomain): Promise<void> {
+    if (editor === null || !settings || settingsSaving) {
+      return;
+    }
+
+    const next =
+      editor === "new"
+        ? [...domains, domain]
+        : domains.map((item) =>
+            item.domain === editor.domain ? domain : item,
+          );
+
+    if (await updateDomains(next)) {
+      setEditor(null);
+    }
+  }
+
+  async function handleRemoveDomain(domain: string) {
     if (disabled) {
       return;
     }
 
-    await updateDomains(domains.filter((item) => item !== domain));
+    await updateDomains(domains.filter((item) => item.domain !== domain));
   }
 
   return (
-    <SettingsPanel
-      titleId="network-title"
-      title="Network"
-      description="Settings related to the app's network interactions."
-    >
-      {settingsError ? (
-        <ErrorState
-          variant="card"
-          message="Couldn’t load this app’s settings."
+    <>
+      <SettingsPanel
+        titleId="network-title"
+        title="Network"
+        description="Settings related to the app's network interactions."
+      >
+        {settingsError ? (
+          <ErrorState
+            variant="card"
+            message="Couldn’t load this app’s settings."
+          />
+        ) : (
+          <NetworkDomainTable
+            domains={domains}
+            disabled={disabled}
+            onAdd={() => setEditor("new")}
+            onEdit={(domain) => setEditor(domain)}
+            onRemove={(domain) => {
+              void handleRemoveDomain(domain);
+            }}
+          />
+        )}
+      </SettingsPanel>
+
+      {editor !== null ? (
+        <NetworkDomainDialog
+          domain={editor === "new" ? null : editor}
+          domains={domains}
+          saving={settingsSaving}
+          onClose={() => setEditor(null)}
+          onSave={handleSaveDomain}
         />
-      ) : (
-        <SettingsItem itemId="allowed-domains" className="network-settings-item">
-          <div className="network-settings-text">
-            <h3>Allowed domains</h3>
-            <p>
-              The hostnames of servers the app is allowed to connect to. For
-              example, <code>api.example.com</code> for an exact host, or{" "}
-              <code>*.example.com</code> to allow its subdomains.
-            </p>
-          </div>
-
-          <form className="network-domain-add" onSubmit={handleAdd}>
-            <input
-              value={draft}
-              placeholder="api.example.com"
-              aria-label="Domain to allow"
-              disabled={disabled}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <Button
-              type="submit"
-              size="compact"
-              disabled={disabled || draft.trim() === ""}
-            >
-              Add
-            </Button>
-          </form>
-
-          {domains.length === 0 ? (
-            <p className="network-domain-empty">No domains are allowed now.</p>
-          ) : (
-            <ul className="network-domain-list">
-              {domains.map((domain) => (
-                <li key={domain} className="network-domain-row">
-                  <span>{domain}</span>
-                  <Button
-                    variant="secondary"
-                    size="compact"
-                    className="network-domain-remove"
-                    disabled={disabled}
-                    aria-label={`Remove ${domain}`}
-                    title={`Remove ${domain}`}
-                    onClick={() => {
-                      void handleRemove(domain);
-                    }}
-                  >
-                    <TrashIcon />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SettingsItem>
-      )}
-    </SettingsPanel>
+      ) : null}
+    </>
   );
 }
 

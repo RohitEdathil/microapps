@@ -115,7 +115,7 @@ pub async fn run_queries(
 
 /// Verifies that the user granted the agent access to the app's live database.
 async fn ensure_agent_live_data_access(ctx: &Context, app_id: &str) -> io::Result<()> {
-    let settings = settings::get(ctx, app_id).await?;
+    let settings = settings::get(ctx, app_id, false).await?;
 
     if !settings.database.agent_live_data_access_allowed {
         return Err(io::Error::new(

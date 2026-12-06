@@ -89,25 +89,60 @@
     return toResponse(result);
   }
 
-  async function areDomainsAllowed(domains) {
-    if (!Array.isArray(domains)) {
+  function normalizeDependencies(dependencies) {
+    if (!Array.isArray(dependencies)) {
       throw new TypeError(
-        "areDomainsAllowed(domains) expects an array of domain strings.",
+        "checkDependencies(dependencies) expects an array of `{ domain, secrets }` objects.",
       );
     }
 
-    for (const domain of domains) {
-      if (typeof domain !== "string" || domain.trim() === "") {
+    return dependencies.map((dependency) => {
+      if (
+        !dependency ||
+        typeof dependency !== "object" ||
+        Array.isArray(dependency)
+      ) {
         throw new TypeError(
-          "areDomainsAllowed(domains) expects non-empty domain strings.",
+          "dependencies must contain `{ domain, secrets }` objects.",
         );
       }
-    }
 
-    const results = await request("network.domainsAllowed", { domains });
+      const { domain } = dependency;
+      const secrets = dependency.secrets ?? [];
 
-    return Array.isArray(results) ? results.map(Boolean) : [];
+      if (typeof domain !== "string" || domain.trim() === "") {
+        throw new TypeError("Each dependency needs a non-empty `domain`.");
+      }
+
+      if (!Array.isArray(secrets)) {
+        throw new TypeError("Each dependency's `secrets` must be an array.");
+      }
+
+      for (const name of secrets) {
+        if (typeof name !== "string" || name.trim() === "") {
+          throw new TypeError(
+            "Each dependency's `secrets` must contain non-empty strings.",
+          );
+        }
+      }
+
+      return { domain, secrets };
+    });
   }
 
-  window.microappsNetwork = Object.freeze({ fetch, areDomainsAllowed });
+  async function checkDependencies(dependencies) {
+    const params = normalizeDependencies(dependencies);
+    const results = await request("network.checkDependencies", params);
+
+    return Array.isArray(results)
+      ? results.map((result) => ({
+          domain: Boolean(result?.domain),
+          secrets: Array.isArray(result?.secrets)
+            ? result.secrets.map(Boolean)
+            : [],
+        }))
+      : [];
+  }
+
+  window.microappsNetwork = Object.freeze({ fetch, checkDependencies });
 })();

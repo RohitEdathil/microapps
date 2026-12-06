@@ -41,16 +41,35 @@ export async function requestHttp(
   });
 }
 
-/** Checks hosts against an app's allowed domains through the runtime. */
-export async function areDomainsAllowed(
+/** One domain and the secrets to check for it. */
+export interface NetworkDependency {
+  /** Host to check against the app's allowed domains. */
+  domain: string;
+  /** Secret names to check against this domain. */
+  secrets?: string[];
+}
+
+/** Which of the requested network dependencies are configured. */
+export interface NetworkDependencyResult {
+  /** Whether the domain is allowed. */
+  domain: boolean;
+  /** One result per requested secret name, in order. */
+  secrets: boolean[];
+}
+
+/** Checks an app's network configuration dependencies through the runtime. */
+export async function checkNetworkDependencies(
   appId: string,
-  domains: string[],
-): Promise<boolean[]> {
-  return await invoke<boolean[]>("http_domains_allowed", { appId, domains });
+  dependencies: NetworkDependency[],
+): Promise<NetworkDependencyResult[]> {
+  return await invoke<NetworkDependencyResult[]>("http_check_dependencies", {
+    appId,
+    dependencies,
+  });
 }
 
 /**
- * Executes one HTTP request from an app and returns its result.
+ * Executes one network request from an app and returns its result.
  *
  * The bridge owns the message protocol; this only validates and dispatches.
  */
@@ -60,9 +79,8 @@ export async function executeHttpRequest(
   method: string,
   params: unknown,
 ): Promise<unknown> {
-  if (method === "domainsAllowed") {
-    const values = isRecord(params) ? params : {};
-    return await areDomainsAllowed(appId, parseDomains(values.domains));
+  if (method === "checkDependencies") {
+    return await checkNetworkDependencies(appId, parseDependencies(params));
   }
 
   if (method !== "request") {
@@ -128,17 +146,39 @@ function parseBody(value: unknown): string | undefined {
   return value;
 }
 
-function parseDomains(value: unknown): string[] {
+function parseDependencies(value: unknown): NetworkDependency[] {
   if (!Array.isArray(value)) {
-    throw new Error("`domains` must be an array of strings");
+    throw new Error("`dependencies` must be an array");
   }
 
-  return value.map((domain) => {
-    if (typeof domain !== "string" || domain.trim() === "") {
-      throw new Error("`domains` must contain non-empty strings");
+  return value.map((dependency) => {
+    const values = isRecord(dependency) ? dependency : {};
+
+    if (typeof values.domain !== "string" || values.domain.trim() === "") {
+      throw new Error("`dependencies[].domain` must be a non-empty string");
     }
 
-    return domain;
+    return {
+      domain: values.domain,
+      secrets:
+        values.secrets === undefined
+          ? []
+          : parseStringList(values.secrets, "dependencies[].secrets"),
+    };
+  });
+}
+
+function parseStringList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`\`${label}\` must be an array of strings`);
+  }
+
+  return value.map((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw new Error(`\`${label}\` must contain non-empty strings`);
+    }
+
+    return item;
   });
 }
 

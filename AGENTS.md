@@ -273,31 +273,44 @@ local data, not source changes.
 - `services/network.rs` owns outbound requests for apps and agents. The host
   performs each request with `reqwest`, so the sandboxed iframe never needs
   network access and the CSP keeps `connect-src 'none'`.
-- `network::NetworkSettings` is the app settings `network` scope. Its
-  `allowed_domains` list holds exact hosts such as `api.example.com` and
-  leading-`*.` subdomain patterns such as `*.example.com`, which match
+- `network::NetworkSettings` is the app settings `network` scope. Its `domains`
+  list holds `NetworkDomain` entries that combine an allowed pattern with the
+  secrets sent to it. A pattern is an exact host such as `api.example.com` or a
+  leading-`*.` subdomain pattern such as `*.example.com`, which matches
   subdomains at any depth but not the bare host. Entries must be bare hosts,
   without a scheme, path or port. Requested hosts are canonicalized with the
   `url` crate, so case, trailing dots and IDNs do not affect matching. An empty
   list blocks every request. Patterns are validated when settings are written,
   so invalid entries are rejected instead of being ignored at request time. The
   settings window's `network` section edits the list at item `allowed-domains`.
+- Each `NetworkDomain::secrets` holds user-configured `NetworkSecret` values,
+  which are therefore only sent to that domain. Apps reference one with a
+  `{{secret:name}}` placeholder in a request header value; `network::request`
+  replaces every placeholder before sending. Missing secrets and hosts that do
+  not match the owning domain fail with `PermissionDenied`. Secret names stay
+  globally unique and values are validated when settings are written.
+  Placeholder resolution is header-only, and a request that uses secrets only
+  follows same-host redirects so a value cannot leak to another host. The
+  settings window's `network` section edits a domain's secrets in the same
+  add/edit dialog as the domain, at item `allowed-domains`.
 - The allowlist applies to the initial URL and to every redirect. Only `http`
   and `https` URLs are allowed. Responses are capped at 10 MB and requests time
   out after 30 seconds.
 - `resources/platform/scripts/network.js` is optional and exposes
   `window.microappsNetwork` with `fetch(url, options)` and
-  `areDomainsAllowed(domains)`. It sends `network.*` requests through the
+  `checkDependencies(dependencies)`. It sends `network.*` requests through the
   bridge; `src/services/bridge.ts` dispatches them through
-  `src/services/network.ts` to the `http_request` and `http_domains_allowed`
-  commands. `areDomainsAllowed()` checks hosts against the saved patterns with
-  the same matcher the host uses to enforce requests, so apps can validate at
-  startup without implementing wildcard matching.
+  `src/services/network.ts` to the `http_request` and
+  `http_check_dependencies` commands. `checkDependencies()` takes an array of
+  `{ domain, secrets }` entries and returns per-domain results, so apps can
+  validate their network configuration at startup without implementing wildcard
+  matching.
 - The `http_request` MCP tool calls the same service and allowlist, so agents
-  cannot bypass the user's domains. There is no MCP tool that changes settings;
-  use `open_settings` at section `network`, item `allowed-domains`.
-- `app-network` documents the platform script, response shape and startup
-  validation for agents.
+  cannot bypass the user's domains or leak secrets. The `get_settings` MCP tool
+  redacts secret values. There is no MCP tool that changes settings; use
+  `open_settings` at section `network`, item `allowed-domains`.
+- `app-network` documents the platform script, response shape, secrets and
+  startup dependency checks for agents.
 
 ### App settings
 
@@ -309,7 +322,9 @@ local data, not source changes.
 - `src/services/settings.ts` exports `useAppSettings`, which loads an app's
   settings and writes optimistic updates that roll back on failure. Settings
   sections use it instead of calling `get_app_settings` / `put_app_settings`.
-- The `get_settings` MCP tool exposes settings to agents. There is no MCP tool
+- `settings::get` takes a `show_secrets` flag and clears secret values unless it
+  is set. The `get_settings` MCP tool reads with secrets hidden; the
+  `get_app_settings` command reads them for the host UI. There is no MCP tool
   that changes settings; only the user changes them through the settings window.
 
 ### Console capture

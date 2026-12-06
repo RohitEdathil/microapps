@@ -1,6 +1,6 @@
 ---
 name: app-network
-description: Make outbound network requests from a micro app through the runtime's domain-allowlisted fetch wrapper, and use the matching MCP tool during development.
+description: Make outbound network requests from a micro app through the runtime's domain-allowlisted fetch wrapper, substitute user-configured secrets into headers, and use the matching MCP tool during development.
 ---
 
 # App network requests
@@ -22,7 +22,7 @@ Load the network script after the host bridge, and only in apps that need it:
 ```
 
 The script exposes `window.microappsNetwork` with `fetch` and
-`areDomainsAllowed`. Never create or copy `network.js` into the app.
+`checkDependencies`.
 
 ## Fetch
 
@@ -36,7 +36,7 @@ const response = await window.microappsNetwork.fetch(
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${token}`,
+      authorization: "Bearer {{secret:example-token}}",
     },
     body: JSON.stringify({ body: "First note" }),
   },
@@ -58,44 +58,81 @@ const note = await response.json();
   `ok`, `url`, `headers`, and `body_truncated`.
 - Requests time out after 30 seconds. Responses are limited to 10 MB; check
   `body_truncated` when the body may be large.
-- Redirects are followed only while the next host is also allowed.
+- Redirects are followed only while the next host is also allowed. A request
+  that uses a secret placeholder only follows same-host redirects.
 
 The response is entirely buffered, so there is no streaming API. Parse or page
 large results in the API design where possible.
 
-## Check allowed domains at startup
+## Secrets
+
+Never put API tokens or other credentials in app source. The user adds a secret
+under the domain it belongs to in the app's network settings, and the app
+references it with a `{{secret:name}}` placeholder in any request header value:
+
+```js
+const response = await window.microappsNetwork.fetch(
+  "https://api.example.com/notes",
+  {
+    headers: {
+      authorization: "Bearer {{secret:example-token}}",
+    },
+  },
+);
+```
+
+The runtime replaces each placeholder with the user's secret before sending. A
+request fails when a referenced secret is not configured, or when the request
+host is not the domain the secret was added under. Placeholders work in header
+values only.
+
+- Ask the user to edit the request's domain in the network settings with
+  `open_settings`, `section: "network"`, item `"allowed-domains"`, and add the
+  secret there. You can read secret names and their domains with
+  `get_settings`, but never their values.
+- Never print, log, or write a real secret value. Use the placeholder
+  everywhere.
+- Redirects are not followed to another host while a request uses secrets, so a
+  credential cannot leak through a redirect.
+
+## Check network dependencies at startup
 
 The runtime enforces the allowlist on every request. Apps can also ask the
-runtime whether their hosts are allowed, so they can show a clear message before
-attempting a request. The runtime resolves exact hosts and `*` wildcards, so the
-app never has to implement matching:
+runtime whether their network dependencies are configured, so they can show a
+clear message before attempting a request. The runtime resolves exact hosts and
+`*` wildcards, so the app never has to implement matching:
 
 ```js
 const url = "https://api.example.com/notes";
-const host = new URL(url).hostname;
 
-const [ready] = await window.microappsNetwork.areDomainsAllowed([host]);
+const [dependencies] = await window.microappsNetwork.checkDependencies([
+  { domain: "api.example.com", secrets: ["example-token"] },
+]);
 
-if (!ready) {
+if (!dependencies.domain || !dependencies.secrets[0]) {
   showConfigurationMessage();
 }
 ```
 
-`areDomainsAllowed(domains)` takes an array of host strings and returns an array
-of booleans in the same order. Exact hosts match only that host; `*.example.com`
-matches subdomains at any depth, such as `api.example.com`, but not
-`example.com`. Only a leading `*.` is a wildcard; any other `*` placement does
-not match. Check several hosts in one call when the app talks to more than one
-API.
+`checkDependencies(dependencies)` accepts an array of `{ domain, secrets }`
+objects, where `secrets` is an array of secret names to check for that domain.
+It returns an array in the same order, each with `domain` and a `secrets` array
+of booleans. `domain` is true when the host matches an allowed domain, and each
+secret is true only when it exists under that domain. Exact hosts match only
+that host; `*.example.com` matches subdomains at any depth, such as
+`api.example.com`, but not `example.com`. Only a leading `*.` is a wildcard; any
+other `*` placement does not match.
 
 This startup check is only a suggestion. Always handle a rejected request too,
-because the list can change while the app is open.
+because settings can change while the app is open.
 
 ## Asks for access
 
 Agents cannot change app settings. If a request fails because the host is not
-allowed, call `open_settings` with `section: "network"` and item `"allowed-domains"`,
-then ask the user to add the host. Retry only after they confirm.
+allowed, call `open_settings` with `section: "network"` and item
+`"allowed-domains"`, then ask the user to add the host. If a secret is missing
+for the host, open the same item and ask the user to edit that domain and add
+the secret. Retry only after they confirm.
 
 The agent can make the same requests during development with the
 `http_request` tool, which also obeys the app's allowlist:
@@ -121,7 +158,7 @@ do not print or persist secrets in app files or logs.
   blocks them. Use `window.microappsNetwork.fetch`.
 - Keep API base URLs configurable or documented so the user knows which hosts
   the app needs.
-- Never embed long-lived secrets in app source. Prefer asking the user to paste
-  a token at runtime if the app needs one.
+- Never embed long-lived secrets in app source. Use a `{{secret:name}}`
+  placeholder in a header and let the user configure the value in settings.
 - The runtime does not cache responses or store cookies for the app. Send every
   required header explicitly.

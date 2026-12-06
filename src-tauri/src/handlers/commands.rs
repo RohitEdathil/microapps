@@ -8,7 +8,9 @@ use crate::services::{
     console::{self, ConsoleEventInput},
     database::{self, MigrationResult, QueryInput, QueryResult},
     editor::{self, Session},
-    network::{self as network_service, NetworkResponse},
+    network::{
+        self as network_service, NetworkDependency, NetworkDependencyResult, NetworkResponse,
+    },
     settings::{self as app_settings, AppSettings},
 };
 
@@ -26,7 +28,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         init_database,
         run_queries,
         http_request,
-        http_domains_allowed,
+        http_check_dependencies,
         delete_app_database,
         get_app_settings,
         put_app_settings,
@@ -246,14 +248,14 @@ pub async fn http_request(
     .map_err(|error| error.to_string())
 }
 
-/// Tauri command that checks hosts against an app's allowed domains.
+/// Tauri command that checks an app's network configuration dependencies.
 #[tauri::command]
-pub async fn http_domains_allowed(
+pub async fn http_check_dependencies(
     app_id: String,
-    domains: Vec<String>,
+    dependencies: Vec<NetworkDependency>,
     context: State<'_, Context>,
-) -> Result<Vec<bool>, String> {
-    network_service::domains_allowed(context.inner(), &app_id, &domains)
+) -> Result<Vec<NetworkDependencyResult>, String> {
+    network_service::check_dependencies(context.inner(), &app_id, &dependencies)
         .await
         .map_err(|error| error.to_string())
 }
@@ -279,7 +281,7 @@ pub async fn get_app_settings(
     app_id: String,
     context: State<'_, Context>,
 ) -> Result<AppSettings, String> {
-    app_settings::get(context.inner(), &app_id)
+    app_settings::get(context.inner(), &app_id, true)
         .await
         .map_err(|error| error.to_string())
 }

@@ -1,0 +1,31 @@
+.network-remove-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border-radius: 7px;
+  color: #6b6b6b;
+}
+
+.network-remove-button:hover {
+  border-color: transparent;
+  background-color: rgba(178, 59, 59, 0.1);
+  color: #b23b3b;
+}
+
+.network-remove-button:active {
+  background-color: rgba(178, 59, 59, 0.16);
+}
+
+@media (prefers-color-scheme: dark) {
+  .network-remove-button {
+    color: #a8a8a8;
+  }
+
+  .network-remove-button:hover {
+    background-color: rgba(220, 90, 90, 0.16);
+    color: #ff9a9a;
+  }
+}
