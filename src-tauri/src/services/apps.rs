@@ -27,6 +27,9 @@ pub(crate) const SOURCE_DIRECTORY: &str = "src";
 /// Prefix on every generated app id, for example `microapp:<uuid>`.
 pub(crate) const APP_ID_PREFIX: &str = "microapp:";
 
+/// Version of the running platform, recorded in each app's metadata.
+pub(crate) const PLATFORM_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// An installed micro app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct App {
@@ -65,6 +68,8 @@ struct AppMetadata {
     description: String,
     #[serde(default)]
     last_viewed_at: Option<u64>,
+    #[serde(default)]
+    platform_version: String,
 }
 
 /// Shape written to a new app's `metadata.json` file.
@@ -72,6 +77,7 @@ struct AppMetadata {
 struct NewAppMetadata<'a> {
     name: &'a str,
     desc: &'a str,
+    platform_version: &'a str,
 }
 
 /// Lists apps matching `query`, sorted by `column`.
@@ -223,6 +229,7 @@ async fn populate_app(
     let metadata = NewAppMetadata {
         name,
         desc: description,
+        platform_version: PLATFORM_VERSION,
     };
     let contents = serde_json::to_string_pretty(&metadata)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -656,6 +663,10 @@ mod tests {
         .expect("parse metadata");
         assert_eq!(metadata["name"].as_str(), Some("My First App"));
         assert_eq!(metadata["desc"].as_str(), Some("Does things"));
+        assert_eq!(
+            metadata["platform_version"].as_str(),
+            Some(PLATFORM_VERSION)
+        );
 
         let duplicate = tauri::async_runtime::block_on(create(&ctx, "My First App", ""))
             .expect("create duplicate app");
