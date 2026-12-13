@@ -29,6 +29,22 @@
   gap: 0.4rem;
 }
 
+.page-header .more-menu {
+  display: flex;
+  margin-right: -0.15rem;
+}
+
+.page-header .more-menu-trigger {
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.page-header .more-menu-trigger svg {
+  transform: rotate(90deg);
+}
+
 .app-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));

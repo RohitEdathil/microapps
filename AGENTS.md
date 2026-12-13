@@ -57,6 +57,7 @@ src/
     ├── settings.ts       App settings wrappers and useAppSettings hook
     ├── bridge.ts         Host side of the app postMessage bridge
     ├── network.ts        Outbound network request wrappers and bridge handler
+    ├── packages.ts       App package import/export wrappers
     └── ui_events.ts      UI control event hook
 
 src-tauri/
@@ -81,13 +82,15 @@ src-tauri/
     │   ├── console.rs  bounded per-app console buffers
     │   ├── database.rs optional per-app SQLite databases, database settings and agent live-data enforcement
     │   ├── network.rs   outbound network requests, domain allowlist and network settings
+    │   ├── package.rs   app import/export as .mapp zip packages
     │   ├── settings.rs per-app settings stored in settings.json
     │   ├── editor.rs draft-session functions: read/write/grep/save
     │   └── skills.rs bundled skill catalog and list/load helpers
 ```
 
 `core/fs.rs` holds the filesystem primitives the service modules share — `is_dir`,
-`is_file`, `copy_dir_all` and `replace_dir` (staged, rename-based directory
+`is_file`, `copy_dir_all`, `copy_file`, `replace_file`,
+`remove_file_if_present` and `replace_dir` (staged, rename-based directory
 swap). Add new generic file helpers there instead of duplicating them in a
 service.
 
@@ -327,6 +330,19 @@ local data, not source changes.
   `get_app_settings` command reads them for the host UI. There is no MCP tool
   that changes settings; only the user changes them through the settings window.
 
+### App packages
+
+- `services/package.rs` exports an app as a `.mapp` zip with `metadata.json`,
+  `src/`, and optionally `database.sqlite` and `settings.json`. Settings are
+  redacted through `settings::get` unless secrets are included.
+- Import copies the selected file into the OS temp directory, requires a valid
+  `metadata.json` and `src/index.html`, then installs the package as a new app
+  with a fresh id and a cleared `last_viewed_at`. The original file is left in
+  place. Extraction is bounded by an entry count and a total uncompressed size
+  limit so a package cannot expand without bound.
+- The `export_app` and `import_app` commands back the list page menus; the
+  host uses `tauri-plugin-dialog` for open and save pickers.
+
 ### Console capture
 
 - `resources/platform/scripts/bridge.js` wraps `console` and reports events to
@@ -481,7 +497,8 @@ local data, not source changes.
 
 - Rust tests live in `src-tauri/src/core/file_server.rs`,
   `src-tauri/src/services/apps.rs`, `src-tauri/src/services/database.rs`,
-  `src-tauri/src/services/editor.rs`, `src-tauri/src/services/network.rs` and
+  `src-tauri/src/services/editor.rs`, `src-tauri/src/services/network.rs`,
+  `src-tauri/src/services/package.rs` and
   `src-tauri/src/services/settings.rs`, and create temporary data directories
   under the system temp directory. Build
   contexts with `Context::for_test(data_dir)`, which supplies the test base-app

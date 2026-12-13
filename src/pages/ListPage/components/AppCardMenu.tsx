@@ -9,6 +9,7 @@ interface AppCardMenuProps {
   appName: string;
   onSettings: () => void;
   onRename: () => void;
+  onExport: () => void;
   onDelete: () => void;
 }
 
@@ -16,6 +17,7 @@ function AppCardMenu({
   appName,
   onSettings,
   onRename,
+  onExport,
   onDelete,
 }: AppCardMenuProps) {
   const [open, setOpen] = useState(false);
@@ -59,6 +61,16 @@ function AppCardMenu({
           }}
         >
           Rename
+        </Button>
+        <Button
+          role="menuitem"
+          className="app-card-menu-item"
+          onClick={() => {
+            setOpen(false);
+            onExport();
+          }}
+        >
+          Export
         </Button>
         <Button
           role="menuitem"

@@ -277,9 +277,7 @@ fn pattern_matches(host: &str, pattern: &str) -> bool {
 fn not_allowed(host: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        format!(
-            "host `{host}` is not allowed. See the `app-network` skill for details."
-        ),
+        format!("host `{host}` is not allowed. See the `app-network` skill for details."),
     )
 }
 

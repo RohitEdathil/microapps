@@ -11,6 +11,7 @@ use crate::services::{
     network::{
         self as network_service, NetworkDependency, NetworkDependencyResult, NetworkResponse,
     },
+    package,
     settings::{self as app_settings, AppSettings},
 };
 
@@ -35,6 +36,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         create_app,
         update_app,
         delete_app,
+        export_app,
+        import_app,
         get_mcp_endpoint
     ]
 }
@@ -87,6 +90,39 @@ pub async fn update_app(
 pub async fn delete_app(app_id: String, context: State<'_, Context>) -> Result<(), String> {
     apps::delete(context.inner(), &app_id)
         .await
+        .map_err(|error| error.to_string())
+}
+
+/// Tauri command that exports one app as a `.mapp` package.
+#[tauri::command]
+pub async fn export_app(
+    app_id: String,
+    include_data: bool,
+    include_secrets: bool,
+    destination: String,
+    context: State<'_, Context>,
+) -> Result<(), String> {
+    package::export(
+        context.inner(),
+        &app_id,
+        include_data,
+        include_secrets,
+        std::path::Path::new(&destination),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Tauri command that installs an exported app package.
+#[tauri::command]
+pub async fn import_app(file_path: String, context: State<'_, Context>) -> Result<App, String> {
+    let app_id = package::import(context.inner(), std::path::Path::new(&file_path))
+        .await
+        .map_err(|error| error.to_string())?;
+
+    apps::load(context.inner(), &app_id, false)
+        .await
+        .map(|loaded| loaded.app)
         .map_err(|error| error.to_string())
 }
 

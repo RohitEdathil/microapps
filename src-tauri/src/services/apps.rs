@@ -19,7 +19,7 @@ use crate::core::{
 };
 
 /// File inside each app directory that describes the app.
-const METADATA_FILE: &str = "metadata.json";
+pub(crate) const METADATA_FILE: &str = "metadata.json";
 
 /// Directory inside an app that holds the generated source code.
 pub(crate) const SOURCE_DIRECTORY: &str = "src";
@@ -62,7 +62,7 @@ pub enum AppSortColumn {
 
 /// Shape of an app's `metadata.json` file.
 #[derive(Debug, Deserialize, Serialize)]
-struct AppMetadata {
+pub(crate) struct AppMetadata {
     name: String,
     #[serde(default, rename = "desc", alias = "description")]
     description: String,
@@ -204,7 +204,7 @@ pub async fn create(ctx: &Context, name: &str, description: &str) -> io::Result<
 }
 
 /// Reserves an app directory with a random UUID, retrying on collision.
-async fn reserve_app_dir(ctx: &Context) -> io::Result<(String, PathBuf)> {
+pub(crate) async fn reserve_app_dir(ctx: &Context) -> io::Result<(String, PathBuf)> {
     loop {
         let id = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
         let app_dir = ctx.apps_dir().join(&id);

@@ -1,0 +1,45 @@
+.export-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid rgba(15, 15, 15, 0.1);
+  border-radius: 10px;
+}
+
+.export-option-text {
+  min-width: 0;
+}
+
+.export-option-text h3 {
+  margin: 0 0 0.2rem;
+  font-size: 0.92rem;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.export-option-text p {
+  margin: 0;
+  color: #6b6b6b;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.export-option-muted {
+  opacity: 0.6;
+}
+
+.export-option .switch {
+  flex: 0 0 auto;
+}
+
+@media (prefers-color-scheme: dark) {
+  .export-option {
+    border-color: #3a3a3a;
+  }
+
+  .export-option-text p {
+    color: #a8a8a8;
+  }
+}

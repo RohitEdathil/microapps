@@ -58,6 +58,29 @@ fn copy_dir_all_blocking(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Copies `source` to `target`, leaving both files in place.
+pub(crate) async fn copy_file(source: &Path, target: &Path) -> io::Result<()> {
+    fs::copy(source, target).await.map(|_| ())
+}
+
+/// Replaces `destination` with `source`, removing an existing file first.
+pub(crate) fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
+    if destination.exists() {
+        std::fs::remove_file(destination)?;
+    }
+
+    std::fs::rename(source, destination)
+}
+
+/// Removes a file, ignoring a missing one.
+pub(crate) fn remove_file_if_present(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        if error.kind() != io::ErrorKind::NotFound {
+            warn!("failed to remove `{}`: {error}", path.display());
+        }
+    }
+}
+
 /// Replaces `target` with a copy of `source`, leaving `source` untouched.
 pub(crate) async fn replace_dir(source: &Path, target: &Path) -> io::Result<()> {
     let (parent, name) = target.parent().zip(target.file_name()).ok_or_else(|| {

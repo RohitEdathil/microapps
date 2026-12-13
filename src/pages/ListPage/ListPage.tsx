@@ -18,6 +18,8 @@ import AppToolbar from "./components/AppToolbar";
 import ConnectMcpPopover from "./components/ConnectMcpPopover";
 import CreateAppDialog from "./components/CreateAppDialog";
 import DeleteAppDialog from "./components/DeleteAppDialog";
+import ExportAppDialog from "./components/ExportAppDialog";
+import MoreMenu from "./components/MoreMenu";
 import "./ListPage.css";
 
 function ListPage() {
@@ -32,6 +34,7 @@ function ListPage() {
   const [connectOpen, setConnectOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<App | null>(null);
   const [pendingDelete, setPendingDelete] = useState<App | null>(null);
+  const [exportingApp, setExportingApp] = useState<App | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +120,7 @@ function ListPage() {
       <header className="page-header">
         <h1>Your microapps</h1>
         <div className="page-header-actions">
+          <MoreMenu onImported={reloadApps} />
           <ConnectMcpPopover
             open={connectOpen}
             onOpenChange={setConnectOpen}
@@ -204,6 +208,7 @@ function ListPage() {
                   appName={app.name}
                   onSettings={() => void openSettingsWindow(app.id)}
                   onRename={() => setEditingApp(app)}
+                  onExport={() => setExportingApp(app)}
                   onDelete={() => setPendingDelete(app)}
                 />
               </div>
@@ -226,6 +231,11 @@ function ListPage() {
         app={pendingDelete}
         onClose={() => setPendingDelete(null)}
         onDeleted={handleDeleted}
+      />
+
+      <ExportAppDialog
+        app={exportingApp}
+        onClose={() => setExportingApp(null)}
       />
     </main>
   );
