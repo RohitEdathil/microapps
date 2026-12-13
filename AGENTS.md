@@ -480,7 +480,7 @@ local data, not source changes.
 ## Conventions
 
 - App ids are directory names and URL path segments, formatted as
-  `microapp:<uuid>`. `is_valid_app_id` requires a canonical lowercase,
+  `microapp-<uuid>`. `is_valid_app_id` requires a canonical lowercase,
   hyphenated UUID after the prefix. It guards ids coming from the host UI and
   the source protocol.
 - Keep TS types in `src/services/apps.ts` in sync with the Rust structs. Serde

@@ -24,8 +24,8 @@ pub(crate) const METADATA_FILE: &str = "metadata.json";
 /// Directory inside an app that holds the generated source code.
 pub(crate) const SOURCE_DIRECTORY: &str = "src";
 
-/// Prefix on every generated app id, for example `microapp:<uuid>`.
-pub(crate) const APP_ID_PREFIX: &str = "microapp:";
+/// Prefix on every generated app id, for example `microapp-<uuid>`.
+pub(crate) const APP_ID_PREFIX: &str = "microapp-";
 
 /// Version of the running platform, recorded in each app's metadata.
 pub(crate) const PLATFORM_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -33,7 +33,7 @@ pub(crate) const PLATFORM_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// An installed micro app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct App {
-    /// Directory name of the app, for example `microapp:<uuid>`.
+    /// Directory name of the app, for example `microapp-<uuid>`.
     pub id: String,
     pub name: String,
     pub description: String,
@@ -428,7 +428,7 @@ pub(crate) fn ensure_valid_app_id(id: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `id` is `microapp:` plus a canonical lowercase UUID.
+/// Whether `id` is `microapp-` plus a canonical lowercase UUID.
 pub(crate) fn is_valid_app_id(id: &str) -> bool {
     id.strip_prefix(APP_ID_PREFIX).is_some_and(|uuid| {
         Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid)
@@ -614,7 +614,7 @@ mod tests {
         let generated = format!("{APP_ID_PREFIX}{}", Uuid::new_v4());
         assert!(is_valid_app_id(&generated));
         assert!(is_valid_app_id(
-            "microapp:00000000-0000-0000-0000-000000000000"
+            "microapp-00000000-0000-0000-0000-000000000000"
         ));
 
         for invalid in [
@@ -622,12 +622,12 @@ mod tests {
             "..",
             "bad/id",
             "my-first-app",
-            "microapp:",
-            "microapp:not-a-uuid",
-            "microapp:../escape",
-            "microapp:00000000-0000-0000-0000-00000000000A",
-            "microapp:00000000000000000000000000000001",
-            "MicroApp:00000000-0000-0000-0000-000000000000",
+            "microapp-",
+            "microapp-not-a-uuid",
+            "microapp-../escape",
+            "microapp-00000000-0000-0000-0000-00000000000A",
+            "microapp-00000000000000000000000000000001",
+            "MicroApp-00000000-0000-0000-0000-000000000000",
         ] {
             assert!(!is_valid_app_id(invalid), "`{invalid}` should be invalid");
         }

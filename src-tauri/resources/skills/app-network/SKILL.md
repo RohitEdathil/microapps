@@ -139,7 +139,7 @@ The agent can make the same requests during development with the
 
 ```json
 {
-  "app_id": "microapp:<uuid>",
+  "app_id": "microapp-<uuid>",
   "url": "https://api.example.com/notes",
   "method": "GET",
   "headers": { "accept": "application/json" }

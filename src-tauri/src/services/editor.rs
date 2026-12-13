@@ -27,7 +27,7 @@ use crate::{
 /// An app edit in progress.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Session {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     pub app_id: String,
     /// URL that serves the edited app.
     pub source_url: String,

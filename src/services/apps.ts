@@ -32,7 +32,7 @@ export async function listApps(
 /**
  * Creates a new app from the base app template.
  *
- * The backend generates the app id as `microapp:<uuid>`.
+ * The backend generates the app id as `microapp-<uuid>`.
  */
 export async function createApp(
   name: string,

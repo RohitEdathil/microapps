@@ -186,20 +186,20 @@ mod tests {
     fn settings_route_carries_sequence_and_target() {
         assert_eq!(
             settings_route(
-                "microapp:test",
+                "microapp-test",
                 Some("database"),
                 Some("delete-database"),
                 7
             ),
-            "/settings?appId=microapp:test&t=7&section=database&item=delete-database"
+            "/settings?appId=microapp-test&t=7&section=database&item=delete-database"
         );
     }
 
     #[test]
     fn settings_route_omits_missing_target() {
         assert_eq!(
-            settings_route("microapp:test", None, None, 0),
-            "/settings?appId=microapp:test&t=0"
+            settings_route("microapp-test", None, None, 0),
+            "/settings?appId=microapp-test&t=0"
         );
     }
 

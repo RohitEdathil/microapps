@@ -120,33 +120,33 @@ mod tests {
             serde_json::to_value(UiControlEvent {
                 event_type: UiControlEventType::RefreshApp,
                 payload: UiControlPayload {
-                    app_id: Some("microapp:example".to_owned()),
+                    app_id: Some("microapp-example".to_owned()),
                 },
             })
             .expect("serialize refreshApp"),
-            json!({ "type": "refreshApp", "payload": { "appId": "microapp:example" } })
+            json!({ "type": "refreshApp", "payload": { "appId": "microapp-example" } })
         );
 
         assert_eq!(
             serde_json::to_value(UiControlEvent {
                 event_type: UiControlEventType::RefreshSession,
                 payload: UiControlPayload {
-                    app_id: Some("microapp:example".to_owned()),
+                    app_id: Some("microapp-example".to_owned()),
                 },
             })
             .expect("serialize refreshSession"),
-            json!({ "type": "refreshSession", "payload": { "appId": "microapp:example" } })
+            json!({ "type": "refreshSession", "payload": { "appId": "microapp-example" } })
         );
 
         assert_eq!(
             serde_json::to_value(UiControlEvent {
                 event_type: UiControlEventType::SessionSaved,
                 payload: UiControlPayload {
-                    app_id: Some("microapp:example".to_owned()),
+                    app_id: Some("microapp-example".to_owned()),
                 },
             })
             .expect("serialize sessionSaved"),
-            json!({ "type": "sessionSaved", "payload": { "appId": "microapp:example" } })
+            json!({ "type": "sessionSaved", "payload": { "appId": "microapp-example" } })
         );
     }
 }

@@ -53,7 +53,7 @@ struct CreateAppParams {
 /// Arguments for [`MicroappsServer::update_app`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct UpdateAppParams {
-    /// Id of the app to update, for example `microapp:<uuid>`.
+    /// Id of the app to update, for example `microapp-<uuid>`.
     app_id: String,
     /// New name. Cannot be empty.
     name: String,
@@ -64,7 +64,7 @@ struct UpdateAppParams {
 /// Arguments for [`MicroappsServer::delete_app`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AppIdParams {
-    /// Id of the app, for example `microapp:<uuid>`.
+    /// Id of the app, for example `microapp-<uuid>`.
     app_id: String,
 }
 
@@ -84,7 +84,7 @@ struct DeletedApp {
 /// Arguments for [`MicroappsServer::run_queries`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RunQueriesParams {
-    /// Id of the app, for example `microapp:<uuid>`.
+    /// Id of the app, for example `microapp-<uuid>`.
     app_id: String,
     /// SQL statements to run in order. Each is a SQL string or `{ sql, params }`.
     queries: Vec<QueryInput>,
@@ -102,7 +102,7 @@ struct RunQueriesParams {
 /// Arguments for [`MicroappsServer::http_request`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct HttpRequestParams {
-    /// Id of the app, for example `microapp:<uuid>`.
+    /// Id of the app, for example `microapp-<uuid>`.
     app_id: String,
     /// Absolute `http` or `https` URL to request.
     url: String,
@@ -121,7 +121,7 @@ struct HttpRequestParams {
 /// Arguments for [`MicroappsServer::delete_database`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct DeleteDatabaseParams {
-    /// Id of the app, for example `microapp:<uuid>`.
+    /// Id of the app, for example `microapp-<uuid>`.
     app_id: String,
 }
 
@@ -135,7 +135,7 @@ struct DeletedDatabase {
 /// Arguments for [`MicroappsServer::open_settings`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct OpenSettingsParams {
-    /// Id of the app, for example `microapp:<uuid>`.
+    /// Id of the app, for example `microapp-<uuid>`.
     app_id: String,
     /// Settings section to show. Defaults to the page's default section.
     #[serde(default)]
@@ -148,14 +148,14 @@ struct OpenSettingsParams {
 /// Arguments for [`MicroappsServer::start_session`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct StartSessionParams {
-    /// Id of the app to edit, for example `microapp:<uuid>`.
+    /// Id of the app to edit, for example `microapp-<uuid>`.
     app_id: String,
 }
 
 /// Arguments for [`MicroappsServer::read_file`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ReadFileParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Path within the app, for example `styles.css` or `assets/logo.svg`.
     path: String,
@@ -170,7 +170,7 @@ struct ReadFileParams {
 /// Arguments for [`MicroappsServer::edit_file`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct EditFileParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Path within the app, for example `styles.css` or `assets/logo.svg`.
     path: String,
@@ -186,7 +186,7 @@ struct EditFileParams {
 /// Arguments for [`MicroappsServer::write_file`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct WriteFileParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Path within the app, for example `styles.css` or `assets/logo.svg`.
     path: String,
@@ -197,7 +197,7 @@ struct WriteFileParams {
 /// Arguments for [`MicroappsServer::create_dir`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CreateDirParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Directory within the app; missing parents are created.
     path: String,
@@ -206,7 +206,7 @@ struct CreateDirParams {
 /// Arguments for [`MicroappsServer::list_dir`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ListDirParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Directory within the app. Defaults to the app root.
     #[serde(default)]
@@ -216,7 +216,7 @@ struct ListDirParams {
 /// Arguments for [`MicroappsServer::grep`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct GrepParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Files or directories to search; empty searches the whole app.
     #[serde(default)]
@@ -228,7 +228,7 @@ struct GrepParams {
 /// Arguments for [`MicroappsServer::read_console`].
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ReadConsoleParams {
-    /// Id of the app being edited, for example `microapp:<uuid>`.
+    /// Id of the app being edited, for example `microapp-<uuid>`.
     app_id: String,
     /// Only return events newer than this Unix millisecond timestamp. Defaults
     /// to 0.

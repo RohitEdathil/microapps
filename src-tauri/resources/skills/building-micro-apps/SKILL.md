@@ -12,7 +12,7 @@ files directly on disk. Every change happens in a draft, so open one with
 ## Workflow
 
 1. **Find or create the app.** `list_apps` to avoid duplicates, then reuse an
-   `app_id` or `create_app`. App ids look like `microapp:<uuid>` and cannot be
+   `app_id` or `create_app`. App ids look like `microapp-<uuid>` and cannot be
    renamed.
 2. **Open a session.** `start_session` with the app id.
 3. **Inspect.** `list_dir`, `read_file`, and `grep` before changing anything.

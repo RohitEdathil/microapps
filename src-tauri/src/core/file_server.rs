@@ -274,8 +274,8 @@ mod tests {
     use crate::services::editor;
     use uuid::Uuid;
 
-    const APP_ID: &str = "microapp:00000000-0000-0000-0000-000000000001";
-    const SESSION_PATH: &str = "editsession/microapp:00000000-0000-0000-0000-000000000001";
+    const APP_ID: &str = "microapp-00000000-0000-0000-0000-000000000001";
+    const SESSION_PATH: &str = "editsession/microapp-00000000-0000-0000-0000-000000000001";
 
     fn temp_data_dir() -> PathBuf {
         std::env::temp_dir().join(format!(
