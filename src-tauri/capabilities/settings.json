@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings-window",
+  "description": "Capability for windows that host one app's settings",
+  "windows": ["settings-*"],
+  "permissions": []
+}

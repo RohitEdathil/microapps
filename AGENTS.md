@@ -431,6 +431,11 @@ local data, not source changes.
   off-origin. The production policy lives in `tauri.conf.json`; `index.html`
   carries the dev-compatible policy because Tauri desktop dev loads the Vite
   page directly. Keep both in sync when adding a host asset or origin.
+- Tauri capabilities are split by window role under `src-tauri/capabilities/`:
+  `default` (`main`) owns the file dialog, `app` and `session` windows get only
+  event listening and window close, and `settings` windows get no plugin
+  permissions. Keep app/session capabilities narrow; app content runs in a
+  sandboxed frame.
 - `AppPage.tsx` uses `sandbox="allow-scripts"` only. Do not add
   `allow-same-origin`, host permissions, or relax the CSP.
 - The bridge is a `postMessage` handshake: `microapps:ready` from the app and
