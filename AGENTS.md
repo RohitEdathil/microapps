@@ -373,8 +373,10 @@ local data, not source changes.
   data store. It binds to `127.0.0.1:8765` by default; override the address with
   `MICROAPPS_MCP_ADDR`. The endpoint is `/mcp`, for example
   `http://127.0.0.1:8765/mcp`.
-- The server is loopback-only by default. Do not bind it to a public interface
-  or disable rmcp's DNS-rebinding host validation without being asked.
+- The server binds `127.0.0.1` by default. `MICROAPPS_MCP_ADDR` is an explicit
+  user override and is trusted as-is, so setting it to a non-loopback address
+  exposes the unauthenticated server; only do that deliberately. Origin
+  validation is enabled. Do not relax these defaults without being asked.
 - Tools live in `handlers/mcp.rs` and cover the app lifecycle: `list_apps`,
   `create_app`, `update_app` and `delete_app`, the draft session lifecycle:
   `start_session`, `read_file`, `edit_file`, `grep`, `write_file`,

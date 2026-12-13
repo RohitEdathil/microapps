@@ -61,7 +61,7 @@ async fn serve<R: Runtime>(app: AppHandle<R>, address: &str) -> io::Result<()> {
     let mcp = StreamableHttpService::new(
         move || Ok(MicroappsServer::new(app.clone())),
         LocalSessionManager::default().into(),
-        StreamableHttpServerConfig::default(),
+        StreamableHttpServerConfig::default().enforce_origin_validation(),
     );
     let http = TowerToHyperService::new(mcp);
 
