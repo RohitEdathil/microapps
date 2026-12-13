@@ -194,6 +194,11 @@ local data, not source changes.
 - Icons live in `src/icons` as components accepting `SVGProps<SVGSVGElement>`
   and are exported from `src/icons/index.ts`. Add new icons there instead of
   inlining `<svg>` in pages.
+- `public/microapps.svg` is the app mark and the single source for the favicon
+  and bundle icons. Keep its transparent padding: the tile matches the macOS
+  icon grid (824 of 1024 px), so it renders the same size as other dock icons.
+  After changing it, regenerate the Tauri icon set with
+  `pnpm tauri icon public/microapps.svg -o src-tauri/icons`.
 
 ### Rust backend
 
