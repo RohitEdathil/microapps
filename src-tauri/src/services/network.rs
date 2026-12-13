@@ -185,7 +185,7 @@ pub async fn request(
         builder = builder.body(body.to_owned());
     }
 
-    let response = builder
+    let mut response = builder
         .send()
         .await
         .map_err(|error| io::Error::other(format!("network request failed: {error}")))?;
@@ -202,12 +202,8 @@ pub async fn request(
         ));
     }
 
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| io::Error::other(format!("failed to read the response body: {error}")))?;
-    let body_truncated = bytes.len() > MAX_RESPONSE_BYTES;
-    let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_RESPONSE_BYTES)]).into_owned();
+    let (bytes, body_truncated) = read_body(&mut response).await?;
+    let body = String::from_utf8_lossy(&bytes).into_owned();
 
     Ok(NetworkResponse {
         url: final_url,
@@ -217,6 +213,28 @@ pub async fn request(
         body,
         body_truncated,
     })
+}
+
+/// Reads at most `MAX_RESPONSE_BYTES` and reports whether more was available.
+async fn read_body(response: &mut reqwest::Response) -> io::Result<(Vec<u8>, bool)> {
+    let mut body = Vec::new();
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| io::Error::other(format!("failed to read the response body: {error}")))?
+    {
+        let remaining = MAX_RESPONSE_BYTES - body.len();
+
+        if chunk.len() > remaining {
+            body.extend_from_slice(&chunk[..remaining]);
+            return Ok((body, true));
+        }
+
+        body.extend_from_slice(&chunk);
+    }
+
+    Ok((body, false))
 }
 
 /// Checks which requested domains and secrets are configured for an app.
@@ -819,6 +837,55 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
         assert!(parse_url("https://example.com/path").is_ok());
+    }
+
+    #[test]
+    fn reads_only_up_to_the_body_limit_from_a_chunked_response() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            thread,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("read test address");
+        let chunk = vec![b'a'; 1024 * 1024];
+        let chunk_size = format!("{:x}\r\n", chunk.len());
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept request");
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+
+            for _ in 0..=MAX_RESPONSE_BYTES / chunk.len() {
+                if stream.write_all(chunk_size.as_bytes()).is_err()
+                    || stream.write_all(&chunk).is_err()
+                    || stream.write_all(b"\r\n").is_err()
+                {
+                    return;
+                }
+            }
+
+            let _ = stream.write_all(b"0\r\n\r\n");
+        });
+
+        let (body, truncated) = tauri::async_runtime::block_on(async {
+            let mut response = reqwest::Client::new()
+                .get(format!("http://{address}/large"))
+                .send()
+                .await
+                .expect("send request");
+
+            assert!(response.content_length().is_none());
+            read_body(&mut response).await.expect("read body")
+        });
+
+        assert_eq!(body.len(), MAX_RESPONSE_BYTES);
+        assert!(truncated);
+        server.join().expect("join test server");
     }
 
     #[test]

@@ -13,7 +13,7 @@ type AppDetails = Pick<App, "name" | "description">;
 
 const EMPTY_DETAILS: AppDetails = { name: "", description: "" };
 
-function GeneralSection({ appId }: SettingsSectionProps) {
+function GeneralSection({ appId, onAppNameChange }: SettingsSectionProps) {
   const { showToast } = useToast();
   const [savedApp, setSavedApp] = useState<App | null>(null);
   const [draft, setDraft] = useState<AppDetails>(EMPTY_DETAILS);
@@ -73,6 +73,7 @@ function GeneralSection({ appId }: SettingsSectionProps) {
       const app = await updateApp(appId, trimmedName, trimmedDescription);
       setSavedApp(app);
       setDraft({ name: app.name, description: app.description });
+      onAppNameChange?.(app.name);
       showToast("Changes saved.");
     } catch (cause) {
       showToast(String(cause), { kind: "error" });

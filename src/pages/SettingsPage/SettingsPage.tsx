@@ -1,6 +1,7 @@
-import { useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 
 import type { PageProps } from "../../router";
+import { getApp } from "../../services/apps";
 import { SettingsHighlightProvider } from "./components/SettingsHighlight";
 import SettingsSidebar from "./components/SettingsSidebar";
 import DatabaseSection from "./sections/DatabaseSection/DatabaseSection";
@@ -10,6 +11,7 @@ import "./SettingsPage.css";
 
 export interface SettingsSectionProps {
   appId: string;
+  onAppNameChange?: (name: string) => void;
 }
 
 interface SettingsSection {
@@ -35,6 +37,7 @@ function parseSection(value: string | undefined): SectionId {
 }
 
 function SettingsPage({ appId, section, item }: PageProps) {
+  const [appName, setAppName] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>(() =>
     parseSection(section),
   );
@@ -42,6 +45,29 @@ function SettingsPage({ appId, section, item }: PageProps) {
     () => new Set([parseSection(section)]),
   );
   const highlightedItem = item ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setAppName(null);
+
+    async function loadAppName() {
+      try {
+        const app = await getApp(appId);
+
+        if (!cancelled) {
+          setAppName(app.name);
+        }
+      } catch {
+        // The id is still shown below, so a failed lookup stays visible.
+      }
+    }
+
+    void loadAppName();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [appId]);
 
   function selectSection(nextSection: SectionId) {
     setActiveSection(nextSection);
@@ -53,7 +79,8 @@ function SettingsPage({ appId, section, item }: PageProps) {
   return (
     <main className="settings-page">
       <header className="settings-header">
-        <h1>Settings</h1>
+        <h1>{appName ?? "Settings"}</h1>
+        <p className="settings-app-id">{appId}</p>
       </header>
 
       <div className="settings-layout">
@@ -73,7 +100,7 @@ function SettingsPage({ appId, section, item }: PageProps) {
                   <SettingsHighlightProvider
                     item={active ? highlightedItem : null}
                   >
-                    <Component appId={appId} />
+                    <Component appId={appId} onAppNameChange={setAppName} />
                   </SettingsHighlightProvider>
                 </div>
               );

@@ -25,6 +25,21 @@ function currentRoute(): string {
   return window.location.hash.slice(1) || DEFAULT_ROUTE;
 }
 
+/**
+ * Parses query parameters, keeping the first value of each key.
+ */
+export function parseQuery(query: string): PageProps {
+  const props = new Map<string, string>();
+
+  for (const [key, value] of new URLSearchParams(query)) {
+    if (!props.has(key)) {
+      props.set(key, value);
+    }
+  }
+
+  return Object.fromEntries(props);
+}
+
 export function appRoute(appId: string): string {
   return `/app?${new URLSearchParams({ appId })}`;
 }
@@ -47,8 +62,7 @@ export function useRouter() {
         return null;
       }
 
-      const props = Object.fromEntries(new URLSearchParams(query));
-      return createElement(Page, { ...props, key: route });
+      return createElement(Page, { ...parseQuery(query), key: route });
     },
   };
 }

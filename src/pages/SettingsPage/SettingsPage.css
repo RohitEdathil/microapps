@@ -17,6 +17,15 @@
   text-align: left;
 }
 
+.settings-app-id {
+  margin: 0.35rem 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  color: #6b6b6b;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
 .settings-layout {
   display: flex;
   align-items: flex-start;
@@ -62,6 +71,10 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  .settings-app-id {
+    color: #a8a8a8;
+  }
+
   .settings-highlighted {
     background-color: rgba(36, 200, 219, 0.08);
     box-shadow: 0 0 0 3px rgba(36, 200, 219, 0.2);

@@ -16,6 +16,13 @@ const SESSION_WINDOW_LABEL_PREFIX: &str = "session-";
 /// Prefix for windows that host one app's settings.
 const SETTINGS_WINDOW_LABEL_PREFIX: &str = "settings-";
 
+/// Settings sections and the items each one highlights.
+const SETTINGS_TARGETS: &[(&str, &[&str])] = &[
+    ("general", &["name", "description"]),
+    ("database", &["agent-live-data-access", "delete-database"]),
+    ("network", &["allowed-domains"]),
+];
+
 /// Distinguishes consecutive settings routes so an open window always retargets.
 static SETTINGS_ROUTE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -53,8 +60,9 @@ pub fn open_settings<R: Runtime>(
     app: &App,
     section: Option<&str>,
     item: Option<&str>,
-) -> tauri::Result<()> {
+) -> Result<(), String> {
     let sequence = SETTINGS_ROUTE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    validate_settings_target(section, item)?;
 
     open_window(
         app_handle,
@@ -65,6 +73,35 @@ pub fn open_settings<R: Runtime>(
         ),
         format!("{} — Settings", app.name),
     )
+    .map_err(|error| error.to_string())
+}
+
+/// Rejects settings targets the settings page cannot show.
+fn validate_settings_target(section: Option<&str>, item: Option<&str>) -> Result<(), String> {
+    if let Some(section) = section {
+        let Some((_, items)) = SETTINGS_TARGETS
+            .iter()
+            .find(|(known_section, _)| *known_section == section)
+        else {
+            return Err(format!("unknown settings section `{section}`"));
+        };
+
+        if let Some(item) = item
+            && !items.contains(&item)
+        {
+            return Err(format!(
+                "unknown settings item `{item}` for section `{section}`"
+            ));
+        }
+    } else if let Some(item) = item
+        && !SETTINGS_TARGETS
+            .iter()
+            .any(|(_, items)| items.contains(&item))
+    {
+        return Err(format!("unknown settings item `{item}`"));
+    }
+
+    Ok(())
 }
 
 /// Hash route of the settings page for `app_id`.
@@ -143,7 +180,7 @@ fn open_window<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::settings_route;
+    use super::{settings_route, validate_settings_target};
 
     #[test]
     fn settings_route_carries_sequence_and_target() {
@@ -163,6 +200,31 @@ mod tests {
         assert_eq!(
             settings_route("microapp:test", None, None, 0),
             "/settings?appId=microapp:test&t=0"
+        );
+    }
+
+    #[test]
+    fn accepts_known_settings_targets() {
+        for (section, items) in super::SETTINGS_TARGETS {
+            assert!(validate_settings_target(Some(section), None).is_ok());
+
+            for item in *items {
+                assert!(validate_settings_target(Some(section), Some(item)).is_ok());
+            }
+        }
+
+        assert!(validate_settings_target(None, Some("delete-database")).is_ok());
+    }
+
+    #[test]
+    fn rejects_unknown_or_injected_settings_targets() {
+        assert!(validate_settings_target(Some("unknown"), None).is_err());
+        assert!(validate_settings_target(Some("general&appId=other"), None).is_err());
+        assert!(validate_settings_target(Some("general"), Some("allowed-domains")).is_err());
+        assert!(validate_settings_target(None, Some("unknown")).is_err());
+        assert!(
+            validate_settings_target(Some("general&appId=other"), Some("name")).is_err(),
+            "a crafted section must be rejected before it reaches the route"
         );
     }
 }
