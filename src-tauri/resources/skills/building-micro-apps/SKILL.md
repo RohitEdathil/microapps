@@ -114,10 +114,13 @@ response.
   and `onclick="..."`-style attributes are blocked. Inline CSS and `<style>`
   blocks are allowed.
 - **No `eval` or `new Function`.**
-- **No form submission, popups, downloads, or top-level navigation.** The
-  `<form>` element itself is allowed for grouping and accessibility, but
+- **No form submission, popups, downloads, or navigation away from the app.**
+  The `<form>` element itself is allowed for grouping and accessibility, but
   `form-action 'none'` blocks submission. Read values in JavaScript and call
-  `preventDefault()` on submit; never rely on default form navigation.
+  `preventDefault()` on submit; never rely on default form navigation. The
+  runtime blocks the frame from navigating to any URL outside the app origin, so
+  keep links internal (for example, in-page anchors) rather than loading another
+  site.
 - **No browser storage.** `localStorage`, `sessionStorage`, `IndexedDB`, and
   cookies are unavailable with an opaque origin. Keep state in memory, or use
   the optional app database API when data must persist.

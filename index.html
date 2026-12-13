@@ -2,6 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Vite dev CSP; Tauri adds the stricter production policy in release. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline' http://localhost:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data: microapp: http://microapp.localhost; frame-src microapp: http://microapp.localhost; connect-src ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <link rel="icon" type="image/svg+xml" href="/microapps.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>microapps</title>

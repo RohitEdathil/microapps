@@ -422,7 +422,13 @@ local data, not source changes.
   unless the user asks.
 - Every response gets `no-store`, CORS, `nosniff`, and the CSP from `app_csp`.
   The CSP lists the `microapp:` scheme explicitly because the sandboxed iframe
-  has an opaque origin.
+  has an opaque origin, and limits `frame-ancestors` to the host window origins
+  rather than `'none'` because the host must embed the app.
+- The host UI sets its own CSP: `frame-src` allows only the app schemes
+  (`microapp:` and `http://microapp.localhost`), so an app frame cannot navigate
+  off-origin. The production policy lives in `tauri.conf.json`; `index.html`
+  carries the dev-compatible policy because Tauri desktop dev loads the Vite
+  page directly. Keep both in sync when adding a host asset or origin.
 - `AppPage.tsx` uses `sandbox="allow-scripts"` only. Do not add
   `allow-same-origin`, host permissions, or relax the CSP.
 - The bridge is a `postMessage` handshake: `microapps:ready` from the app and

@@ -240,8 +240,20 @@ fn app_csp() -> String {
          media-src 'self' {source}; \
          connect-src 'none'; \
          form-action 'none'; \
-         base-uri 'none';"
+         base-uri 'none'; \
+         frame-ancestors {};",
+        frame_ancestors()
     )
+}
+
+/// Origins allowed to embed an app. The host window is the only ancestor, so
+/// the app cannot be framed by a web page on Windows.
+fn frame_ancestors() -> &'static str {
+    if cfg!(debug_assertions) {
+        "tauri: http://tauri.localhost http://localhost:1420"
+    } else {
+        "tauri: http://tauri.localhost"
+    }
 }
 
 /// CSP source that matches the protocol serving this platform's app assets.
@@ -496,5 +508,86 @@ mod tests {
         let response = serve(&ctx, &data_dir, "/");
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn app_responses_allow_only_the_host_to_frame_them() {
+        let data_dir = temp_data_dir();
+        let source_dir = data_dir.join("apps").join(APP_ID).join("src");
+        std::fs::create_dir_all(&source_dir).expect("create source dir");
+        std::fs::write(source_dir.join(INDEX_FILE), b"<h1>hello</h1>").expect("write index");
+
+        let ctx = context(&data_dir);
+        let response = serve(
+            &ctx,
+            &data_dir.join(PLATFORM_SEGMENT),
+            &format!("/{APP_ID}/index.html"),
+        );
+
+        let csp = response
+            .headers()
+            .get("content-security-policy")
+            .expect("app CSP header")
+            .to_str()
+            .expect("utf-8 CSP");
+        let frame_ancestors = csp
+            .split(';')
+            .map(str::trim)
+            .find(|directive| directive.starts_with("frame-ancestors"))
+            .expect("frame-ancestors directive");
+
+        // `'none'` would also block the host window that embeds the app.
+        assert!(frame_ancestors.contains("tauri:"));
+        assert!(frame_ancestors.contains("http://tauri.localhost"));
+        assert!(!frame_ancestors.contains('*'));
+        assert!(!frame_ancestors.contains("'none'"));
+
+        std::fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn host_csp_limits_frames_to_app_schemes() {
+        let config: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"))
+                .expect("read tauri config"),
+        )
+        .expect("parse tauri config");
+
+        for key in ["csp", "devCsp"] {
+            let csp = config["app"]["security"][key]
+                .as_str()
+                .unwrap_or_else(|| panic!("{key} is configured"));
+            let frame_src = csp
+                .split(';')
+                .map(str::trim)
+                .find(|directive| directive.starts_with("frame-src"))
+                .unwrap_or_else(|| panic!("{key} sets frame-src"));
+
+            assert!(frame_src.contains("microapp:"));
+            assert!(frame_src.contains("http://microapp.localhost"));
+            // Any other scheme or wildcard would let an app frame navigate away.
+            assert!(!frame_src.contains('*'));
+            for source in frame_src.split_whitespace().skip(1) {
+                assert!(
+                    source == "microapp:" || source == "http://microapp.localhost",
+                    "unexpected frame source: {source}"
+                );
+            }
+        }
+
+        let csp = config["app"]["security"]["csp"]
+            .as_str()
+            .expect("host CSP configured");
+        assert!(csp.contains("object-src 'none'"));
+        assert!(csp.contains("base-uri 'none'"));
+        assert!(csp.contains("form-action 'none'"));
+        assert!(csp.contains("connect-src ipc: http://ipc.localhost"));
+
+        // Desktop dev loads the Vite page directly, so its CSP lives in the HTML.
+        let dev_html =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../index.html"))
+                .expect("read host index.html");
+        assert!(dev_html.contains("http-equiv=\"Content-Security-Policy\""));
+        assert!(dev_html.contains("frame-src microapp: http://microapp.localhost"));
     }
 }
