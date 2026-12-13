@@ -26,5 +26,5 @@ dist-ssr
 # Data directory
 .microapps
 
-# Local notes
-plan.md
+# Local workspace notes
+workspace/
