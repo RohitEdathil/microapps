@@ -13,6 +13,10 @@ iframe served by a custom protocol.
 - Runtime: Rust 2024 + Tauri 2 (`src-tauri/src/`)
 - Package manager: pnpm
 
+`docs/SECURITY.md` records the local trust model: the app sandbox, MCP agent
+access, secret scope and file permissions. Keep it and the bundled skills
+aligned with the enforced behavior when either changes.
+
 ## Commands
 
 | Task | Command |
