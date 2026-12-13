@@ -249,6 +249,10 @@ local data, not source changes.
   reordered histories. `run_queries` executes parameterized statements in one
   transaction by default and returns `columns`, `rows`, `rows_affected` and
   `last_insert_rowid` per statement.
+- Every connection installs a SQLite authorizer and deadline. It allows only
+  the actions and pragmas an app needs on its own database, so `ATTACH`,
+  `DETACH`, `VACUUM` and filesystem- or schema-writing pragmas are denied, and
+  caps statement count, rows, value size and result size.
 - An edit session uses `<data-dir>/sessions/<app-id>/database.sqlite`, a fresh
   database created when the session starts. `editor::save` never copies it over
   the app's database: the app applies new migrations to its own database when

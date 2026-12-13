@@ -91,8 +91,23 @@ numbers, stored as a BLOB). BLOB values come back as arrays of byte numbers.
 By default the whole call runs in one transaction: if any statement fails, none
 of its changes are committed. Batch related writes into one `runQueries` call.
 Do not include `BEGIN` or `COMMIT`. Pass `{ transaction: false }` as the second
-argument only for statements that cannot run in a transaction, such as
-`VACUUM`.
+argument only for statements that cannot run in a transaction.
+
+## SQL limits
+
+The runtime contains every SQL connection. It allows only the SQL actions and
+pragmas an app needs on its own database, so `ATTACH`, `DETACH`, `VACUUM`,
+`VACUUM INTO`, extension-loading functions and unsupported pragmas are
+rejected. Supported pragmas include `user_version`, `foreign_keys`,
+`journal_mode`, `synchronous`, `cache_size`, `table_info` and `index_list`;
+`writable_schema`, `trusted_schema`, `schema_version`, `temp_store_directory`
+and `hard_heap_limit` are rejected.
+
+One `runQueries` call may contain at most 200 statements. One result may have at
+most 25,000 rows, 512 columns, 16 MiB per value and 32 MiB total, and a whole
+batch is capped at 64 MiB; add `LIMIT` clauses to large reads. A call is
+interrupted after 10 seconds. Migrations are limited to 2,000 entries of max 2 MiB
+each and a 60-second run.
 
 ## Storage lifecycle
 

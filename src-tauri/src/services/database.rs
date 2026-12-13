@@ -4,11 +4,18 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rmcp::schemars;
-use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
+use rusqlite::{
+    Connection,
+    config::DbConfig,
+    hooks::{AuthAction, AuthContext, Authorization},
+    limits::Limit,
+    params, params_from_iter,
+    types::Value as SqlValue,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::fs;
@@ -26,6 +33,43 @@ pub const DATABASE_FILE: &str = "database.sqlite";
 
 /// Table that records migrations already applied to a database.
 const MIGRATIONS_TABLE: &str = "_microapps_migrations";
+
+/// Maximum time one query batch may spend executing SQL.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Maximum time one migration batch may spend executing SQL.
+const MIGRATION_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// SQLite virtual machine instructions between deadline checks.
+const PROGRESS_INTERVAL: i32 = 10_000;
+
+/// Maximum size of one SQL statement, in bytes.
+const MAX_SQL_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum migrations accepted in one `init` call.
+const MAX_MIGRATIONS: usize = 2_000;
+
+/// Maximum statements accepted in one `run_queries` call.
+const MAX_STATEMENTS_PER_CALL: usize = 200;
+
+/// Maximum rows returned by one statement.
+const MAX_ROWS_PER_STATEMENT: usize = 25_000;
+
+/// Maximum columns returned by one statement.
+const MAX_COLUMNS_PER_STATEMENT: usize = 512;
+
+/// Maximum size of one value returned by a statement, in bytes.
+const MAX_CELL_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum estimated serialized size of one statement's result, in bytes.
+/// BLOBs count at their JSON-array expansion cost.
+const MAX_RESULT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum estimated serialized size of all results in one batch, in bytes.
+const MAX_BATCH_RESULT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum size of any string, BLOB or row, in bytes.
+const SQLITE_LENGTH_LIMIT: i32 = MAX_CELL_BYTES as i32;
 
 /// Database-related app settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -164,8 +208,23 @@ async fn database_path(ctx: &Context, app_id: &str, session: bool) -> io::Result
 }
 
 fn init_sync(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> {
-    let mut connection = Connection::open(path).map_err(database_error)?;
-    configure(&connection).map_err(database_error)?;
+    if migrations.len() > MAX_MIGRATIONS {
+        return Err(migration_error(format!(
+            "a migration batch may contain at most {MAX_MIGRATIONS} migrations"
+        )));
+    }
+
+    for (index, migration) in migrations.iter().enumerate() {
+        if migration.len() > MAX_SQL_BYTES {
+            return Err(migration_error(format!(
+                "migration {} is larger than the {MAX_SQL_BYTES} byte limit",
+                index + 1
+            )));
+        }
+    }
+
+    let (mut connection, deadline) =
+        open_connection(path, MIGRATION_TIMEOUT).map_err(database_error)?;
     create_migrations_table(&connection).map_err(database_error)?;
 
     let applied_migrations = load_applied_migrations(&connection).map_err(database_error)?;
@@ -205,7 +264,7 @@ fn init_sync(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> 
                 let transaction = connection.transaction().map_err(database_error)?;
                 transaction
                     .execute_batch(migration)
-                    .map_err(database_error)?;
+                    .map_err(|error| database_error(timeout_if_expired(error, deadline)))?;
                 transaction
                     .execute(
                         &format!(
@@ -281,34 +340,239 @@ fn run_queries_sync(
     queries: &[QueryInput],
     transaction: bool,
 ) -> rusqlite::Result<Vec<QueryResult>> {
-    let mut connection = Connection::open(path)?;
-    configure(&connection)?;
+    if queries.len() > MAX_STATEMENTS_PER_CALL {
+        return Err(limit_error(format!(
+            "a batch may contain at most {MAX_STATEMENTS_PER_CALL} statements"
+        )));
+    }
+
+    let (mut connection, deadline) = open_connection(path, QUERY_TIMEOUT)?;
 
     if !transaction {
-        return queries
-            .iter()
-            .map(|query| run_on(&connection, query))
-            .collect();
+        return collect_results(&connection, queries, deadline);
     }
 
     let tx = connection.transaction()?;
-    let mut results = Vec::with_capacity(queries.len());
-
-    for query in queries {
-        results.push(run_on(&tx, query)?);
-    }
+    let results = collect_results(&tx, queries, deadline)?;
 
     tx.commit()?;
 
     Ok(results)
 }
 
+fn collect_results(
+    connection: &Connection,
+    queries: &[QueryInput],
+    deadline: Instant,
+) -> rusqlite::Result<Vec<QueryResult>> {
+    let mut results = Vec::with_capacity(queries.len());
+    let mut batch_bytes = 0usize;
+
+    for query in queries {
+        let (result, size) = run_on(connection, query, deadline)
+            .map_err(|error| timeout_if_expired(error, deadline))?;
+
+        batch_bytes = batch_bytes.saturating_add(size);
+
+        if batch_bytes > MAX_BATCH_RESULT_BYTES {
+            return Err(limit_error(format!(
+                "query batch result is larger than the {MAX_BATCH_RESULT_BYTES} byte limit"
+            )));
+        }
+
+        results.push(result);
+    }
+
+    Ok(results)
+}
+
+/// Opens a connection with defensive configuration and a deadline.
+fn open_connection(path: &Path, timeout: Duration) -> rusqlite::Result<(Connection, Instant)> {
+    let mut connection = Connection::open(path)?;
+    configure(&connection)?;
+    connection.authorizer(Some(authorize))?;
+
+    let deadline = Instant::now() + timeout;
+    connection.progress_handler(PROGRESS_INTERVAL, Some(move || Instant::now() >= deadline))?;
+
+    Ok((connection, deadline))
+}
+
 fn configure(connection: &Connection) -> rusqlite::Result<()> {
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_LENGTH, SQLITE_LENGTH_LIMIT)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL_BYTES as i32)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_COLUMN, 1_000)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_EXPR_DEPTH, 500)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_COMPOUND_SELECT, 50)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 1_000)?;
+    connection.set_limit(Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 50)?;
+
     connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")
 }
 
-fn run_on(connection: &Connection, query: &QueryInput) -> rusqlite::Result<QueryResult> {
+/// Allows only actions an app may perform on its own database.
+fn authorize(context: AuthContext<'_>) -> Authorization {
+    match context.action {
+        AuthAction::Pragma { pragma_name, .. } => authorize_pragma(pragma_name),
+        AuthAction::Function { function_name } => authorize_function(function_name),
+        AuthAction::CreateVtable { module_name, .. }
+        | AuthAction::DropVtable { module_name, .. } => authorize_module(module_name),
+        AuthAction::AlterTable { .. }
+        | AuthAction::Analyze { .. }
+        | AuthAction::CreateIndex { .. }
+        | AuthAction::CreateTable { .. }
+        | AuthAction::CreateTempIndex { .. }
+        | AuthAction::CreateTempTable { .. }
+        | AuthAction::CreateTempTrigger { .. }
+        | AuthAction::CreateTempView { .. }
+        | AuthAction::CreateTrigger { .. }
+        | AuthAction::CreateView { .. }
+        | AuthAction::Delete { .. }
+        | AuthAction::DropIndex { .. }
+        | AuthAction::DropTable { .. }
+        | AuthAction::DropTempIndex { .. }
+        | AuthAction::DropTempTable { .. }
+        | AuthAction::DropTempTrigger { .. }
+        | AuthAction::DropTempView { .. }
+        | AuthAction::DropTrigger { .. }
+        | AuthAction::DropView { .. }
+        | AuthAction::Insert { .. }
+        | AuthAction::Read { .. }
+        | AuthAction::Recursive
+        | AuthAction::Reindex { .. }
+        | AuthAction::Savepoint { .. }
+        | AuthAction::Select
+        | AuthAction::Transaction { .. }
+        | AuthAction::Update { .. } => Authorization::Allow,
+        // `Attach`, `Detach` and any action a newer rusqlite reports stay denied.
+        _ => Authorization::Deny,
+    }
+}
+
+/// Allows pragmas an app may set or read; everything else is denied.
+fn authorize_pragma(name: &str) -> Authorization {
+    const ALLOWED: &[&str] = &[
+        // Database-local configuration.
+        "application_id",
+        "auto_vacuum",
+        "automatic_index",
+        "busy_timeout",
+        "cache_size",
+        "cache_spill",
+        "case_sensitive_like",
+        "checkpoint_fullfsync",
+        "defer_foreign_keys",
+        "foreign_keys",
+        "fullfsync",
+        "ignore_check_constraints",
+        "journal_mode",
+        "journal_size_limit",
+        "legacy_alter_table",
+        "legacy_file_format",
+        "locking_mode",
+        "max_page_count",
+        "mmap_size",
+        "page_size",
+        "query_only",
+        "read_uncommitted",
+        "recursive_triggers",
+        "reverse_unordered_selects",
+        "secure_delete",
+        "synchronous",
+        "temp_store",
+        "user_version",
+        "wal_autocheckpoint",
+        // Introspection and in-database maintenance.
+        "analysis_limit",
+        "collation_list",
+        "compile_options",
+        "data_version",
+        "database_list",
+        "foreign_key_check",
+        "foreign_key_list",
+        "freelist_count",
+        "function_list",
+        "index_info",
+        "index_list",
+        "index_xinfo",
+        "incremental_vacuum",
+        "integrity_check",
+        "module_list",
+        "optimize",
+        "page_count",
+        "pragma_list",
+        "quick_check",
+        "shrink_memory",
+        "table_info",
+        "table_list",
+        "table_xinfo",
+        "wal_checkpoint",
+    ];
+
+    if ALLOWED
+        .iter()
+        .any(|allowed| name.eq_ignore_ascii_case(allowed))
+    {
+        Authorization::Allow
+    } else {
+        Authorization::Deny
+    }
+}
+
+fn authorize_function(name: &str) -> Authorization {
+    const DENIED: &[&str] = &[
+        "edit",
+        "fts3_tokenizer",
+        "load_extension",
+        "readfile",
+        "sqlar_compress",
+        "sqlar_uncompress",
+        "writefile",
+    ];
+
+    if DENIED
+        .iter()
+        .any(|denied| name.eq_ignore_ascii_case(denied))
+    {
+        Authorization::Deny
+    } else {
+        Authorization::Allow
+    }
+}
+
+fn authorize_module(name: &str) -> Authorization {
+    const DENIED: &[&str] = &["fsdir", "sqlar", "zipfile"];
+
+    if DENIED
+        .iter()
+        .any(|denied| name.eq_ignore_ascii_case(denied))
+    {
+        Authorization::Deny
+    } else {
+        Authorization::Allow
+    }
+}
+
+fn run_on(
+    connection: &Connection,
+    query: &QueryInput,
+    deadline: Instant,
+) -> rusqlite::Result<(QueryResult, usize)> {
+    if Instant::now() >= deadline {
+        return Err(timeout_error());
+    }
+
     let (sql, params) = query.parts();
+
+    if sql.len() > MAX_SQL_BYTES {
+        return Err(limit_error(format!(
+            "SQL statement is larger than the {MAX_SQL_BYTES} byte limit"
+        )));
+    }
+
     let params = to_sql_params(params);
     let mut statement = connection.prepare(sql)?;
     let columns = statement
@@ -317,36 +581,120 @@ fn run_on(connection: &Connection, query: &QueryInput) -> rusqlite::Result<Query
         .map(str::to_owned)
         .collect::<Vec<_>>();
 
+    if columns.len() > MAX_COLUMNS_PER_STATEMENT {
+        return Err(limit_error(format!(
+            "query returned {} columns; the limit is {MAX_COLUMNS_PER_STATEMENT}",
+            columns.len()
+        )));
+    }
+
     if columns.is_empty() {
         let rows_affected = statement.execute(params_from_iter(params.iter()))? as u64;
 
-        return Ok(QueryResult {
-            columns,
-            rows: Vec::new(),
-            rows_affected,
-            last_insert_rowid: connection.last_insert_rowid(),
-        });
+        return Ok((
+            QueryResult {
+                columns,
+                rows: Vec::new(),
+                rows_affected,
+                last_insert_rowid: connection.last_insert_rowid(),
+            },
+            0,
+        ));
     }
 
     let mut rows = statement.query(params_from_iter(params.iter()))?;
     let mut values = Vec::new();
+    let mut result_bytes = 0usize;
 
     while let Some(row) = rows.next()? {
+        if values.len() >= MAX_ROWS_PER_STATEMENT {
+            return Err(limit_error(format!(
+                "query returned more than {MAX_ROWS_PER_STATEMENT} rows; add a LIMIT clause"
+            )));
+        }
+
         let mut row_values = Vec::with_capacity(columns.len());
+        let mut row_bytes = 0usize;
 
         for index in 0..columns.len() {
-            row_values.push(sql_value_to_json(row.get_ref(index)?));
+            let value = row.get_ref(index)?;
+            let size = sql_value_size(&value);
+
+            if size > MAX_CELL_BYTES {
+                return Err(limit_error(format!(
+                    "query returned a {size} byte value; the limit is {MAX_CELL_BYTES} bytes"
+                )));
+            }
+
+            row_bytes = row_bytes.saturating_add(sql_value_cost(&value));
+            row_values.push(sql_value_to_json(value));
+        }
+
+        result_bytes = result_bytes.saturating_add(row_bytes);
+
+        if result_bytes > MAX_RESULT_BYTES {
+            return Err(limit_error(format!(
+                "query result is larger than the {MAX_RESULT_BYTES} byte limit"
+            )));
         }
 
         values.push(row_values);
     }
 
-    Ok(QueryResult {
-        columns,
-        rows: values,
-        rows_affected: 0,
-        last_insert_rowid: connection.last_insert_rowid(),
-    })
+    Ok((
+        QueryResult {
+            columns,
+            rows: values,
+            rows_affected: 0,
+            last_insert_rowid: connection.last_insert_rowid(),
+        },
+        result_bytes,
+    ))
+}
+
+fn sql_value_size(value: &rusqlite::types::ValueRef<'_>) -> usize {
+    use rusqlite::types::ValueRef;
+
+    match value {
+        ValueRef::Null => 0,
+        ValueRef::Integer(_) | ValueRef::Real(_) => 8,
+        ValueRef::Text(bytes) => bytes.len(),
+        ValueRef::Blob(bytes) => bytes.len(),
+    }
+}
+
+fn sql_value_cost(value: &rusqlite::types::ValueRef<'_>) -> usize {
+    use rusqlite::types::ValueRef;
+
+    match value {
+        // A BLOB becomes one JSON number per byte.
+        ValueRef::Blob(bytes) => bytes.len().saturating_mul(16),
+        _ => sql_value_size(value),
+    }
+}
+
+fn sqlite_error(code: i32, message: impl Into<String>) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(message.into()))
+}
+
+fn limit_error(message: impl Into<String>) -> rusqlite::Error {
+    sqlite_error(rusqlite::ffi::SQLITE_TOOBIG, message)
+}
+
+fn timeout_error() -> rusqlite::Error {
+    sqlite_error(
+        rusqlite::ffi::SQLITE_INTERRUPT,
+        "SQL exceeded the time limit",
+    )
+}
+
+/// Reports a failed statement as a timeout if its deadline has passed.
+fn timeout_if_expired(error: rusqlite::Error, deadline: Instant) -> rusqlite::Error {
+    if Instant::now() >= deadline {
+        timeout_error()
+    } else {
+        error
+    }
 }
 
 fn to_sql_params(values: &[Value]) -> Vec<SqlValue> {
@@ -804,6 +1152,436 @@ mod tests {
         assert!(
             tauri::async_runtime::block_on(init(&ctx, "not-an-app-id", false, &[])).is_err(),
             "invalid ids are rejected"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    fn assert_denied(error: &io::Error) {
+        let message = error.to_string();
+        assert!(
+            message.contains("not authorized")
+                || message.contains("authorization denied")
+                || message.contains("too many attached databases"),
+            "unexpected error: {message}"
+        );
+    }
+
+    fn seed_outside_database(path: &Path) {
+        let connection = Connection::open(path).expect("open outside database");
+        connection
+            .execute_batch(
+                "CREATE TABLE secrets (value TEXT);
+                 INSERT INTO secrets VALUES ('HOST_SECRET_XYZ');",
+            )
+            .expect("seed outside database");
+    }
+
+    #[test]
+    fn blocks_filesystem_sql_in_live_databases() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+        let outside = data_dir.join("outside.sqlite");
+        seed_outside_database(&outside);
+
+        let queries = vec![
+            QueryInput::Sql(format!("ATTACH DATABASE '{}' AS stolen", outside.display())),
+            QueryInput::Sql("SELECT value FROM stolen.secrets".to_owned()),
+        ];
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx, &app_id, false, false, queries, false,
+        ))
+        .expect_err("ATTACH must be rejected");
+        assert_denied(&error);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Statement {
+                sql: "ATTACH DATABASE ?1 AS stolen".to_owned(),
+                params: vec![Value::String(outside.display().to_string())],
+            }],
+            false,
+        ))
+        .expect_err("parameterised ATTACH must be rejected");
+        assert_denied(&error);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql("DETACH DATABASE stolen".to_owned())],
+            false,
+        ))
+        .expect_err("DETACH must be rejected");
+        assert_denied(&error);
+
+        let vacuum_target = data_dir.join("vacuum-escape.sqlite");
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "VACUUM INTO '{}'",
+                vacuum_target.display()
+            ))],
+            false,
+        ))
+        .expect_err("VACUUM INTO must be rejected");
+        assert_denied(&error);
+        assert!(
+            !vacuum_target.exists(),
+            "VACUUM INTO must not create a file outside the app"
+        );
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql("VACUUM".to_owned())],
+            false,
+        ))
+        .expect_err("VACUUM must be rejected");
+        assert_denied(&error);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql("PRAGMA writable_schema = ON".to_owned())],
+            true,
+        ))
+        .expect_err("writable_schema must be rejected");
+        assert_denied(&error);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "PRAGMA temp_store_directory = '{}'",
+                data_dir.display()
+            ))],
+            true,
+        ))
+        .expect_err("temp_store_directory must be rejected");
+        assert_denied(&error);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn blocks_filesystem_sql_in_sessions() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        add_session(&data_dir, &app_id);
+        let ctx = context(&data_dir);
+        let outside = data_dir.join("session-outside.sqlite");
+        seed_outside_database(&outside);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            true,
+            false,
+            vec![QueryInput::Sql(format!(
+                "ATTACH DATABASE '{}' AS stolen",
+                outside.display()
+            ))],
+            false,
+        ))
+        .expect_err("session ATTACH must be rejected");
+        assert_denied(&error);
+
+        let vacuum_target = data_dir.join("session-vacuum.sqlite");
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            true,
+            false,
+            vec![QueryInput::Sql(format!(
+                "VACUUM INTO '{}'",
+                vacuum_target.display()
+            ))],
+            false,
+        ))
+        .expect_err("session VACUUM INTO must be rejected");
+        assert_denied(&error);
+        assert!(
+            !vacuum_target.exists(),
+            "VACUUM INTO must not create a file outside the session"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn blocks_filesystem_sql_in_migrations() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+
+        let error = tauri::async_runtime::block_on(init(
+            &ctx,
+            &app_id,
+            false,
+            &["PRAGMA writable_schema = ON;".to_owned()],
+        ))
+        .expect_err("migrations must not change writable_schema");
+        assert_denied(&error);
+
+        let results = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "SELECT count(*) FROM {MIGRATIONS_TABLE}"
+            ))],
+            true,
+        ))
+        .expect("read migrations");
+        assert_eq!(
+            results[0].rows,
+            [vec![Value::from(0)]],
+            "a rejected migration must not be recorded"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn allows_safe_pragmas() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+
+        let results = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![
+                QueryInput::Sql("PRAGMA user_version = 3".to_owned()),
+                QueryInput::Sql("PRAGMA foreign_keys = ON".to_owned()),
+                QueryInput::Sql("PRAGMA user_version".to_owned()),
+            ],
+            true,
+        ))
+        .expect("safe pragmas must be allowed");
+        assert_eq!(results[2].rows, [vec![Value::from(3)]]);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn allows_common_app_sql() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+
+        let statements = [
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)",
+            "CREATE INDEX notes_body ON notes (body)",
+            "ALTER TABLE notes ADD COLUMN created_at TEXT",
+            "CREATE VIEW recent AS SELECT * FROM notes",
+            "CREATE TRIGGER notes_touch AFTER UPDATE ON notes BEGIN SELECT 1; END",
+            "INSERT INTO notes (body, created_at) \
+             VALUES (json_extract('{\"body\":\"hi\"}', '$.body'), date('now'))",
+            "SELECT body, group_concat(id), strftime('%Y', created_at) \
+             FROM notes GROUP BY body",
+            "SELECT count(*) FROM json_each('[1, 2, 3]')",
+            "SELECT count(*) FROM pragma_table_info('notes')",
+            "PRAGMA table_info(notes)",
+            "PRAGMA index_list(notes)",
+            "PRAGMA integrity_check",
+            "CREATE VIRTUAL TABLE notes_fts USING fts5(body)",
+            "INSERT INTO notes_fts (body) SELECT body FROM notes",
+            "SELECT rowid FROM notes_fts WHERE notes_fts MATCH 'hi'",
+        ];
+
+        for statement in statements {
+            tauri::async_runtime::block_on(run_queries(
+                &ctx,
+                &app_id,
+                false,
+                false,
+                vec![QueryInput::Sql(statement.to_owned())],
+                true,
+            ))
+            .unwrap_or_else(|error| panic!("{statement} failed: {error}"));
+        }
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn blocks_attach_for_agent_live_queries() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+        let outside = data_dir.join("agent-outside.sqlite");
+        seed_outside_database(&outside);
+
+        tauri::async_runtime::block_on(settings::put(
+            &ctx,
+            &app_id,
+            AppSettings {
+                database: DatabaseSettings {
+                    agent_live_data_access_allowed: true,
+                },
+                ..AppSettings::default()
+            },
+        ))
+        .expect("grant live access");
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            true,
+            vec![QueryInput::Sql(format!(
+                "ATTACH DATABASE '{}' AS stolen",
+                outside.display()
+            ))],
+            false,
+        ))
+        .expect_err("agent ATTACH must be rejected");
+        assert_denied(&error);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn enforces_query_deadline() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let path = data_dir.join("apps").join(&app_id).join(DATABASE_FILE);
+
+        let (connection, deadline) =
+            open_connection(&path, Duration::from_millis(100)).expect("open database");
+
+        let error = run_on(
+            &connection,
+            &QueryInput::Sql(
+                "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) \
+                 SELECT count(*) FROM c"
+                    .to_owned(),
+            ),
+            deadline,
+        )
+        .map_err(|error| timeout_if_expired(error, deadline))
+        .expect_err("the recursive query must time out");
+        let message = error.to_string();
+        assert!(
+            message.contains("time limit") || message.contains("interrupted"),
+            "unexpected error: {message}"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn caps_query_result_rows() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c \
+                 WHERE x < {}) SELECT x FROM c",
+                MAX_ROWS_PER_STATEMENT + 1
+            ))],
+            true,
+        ))
+        .expect_err("the row cap must reject oversized results");
+        assert!(
+            error.to_string().contains("more than"),
+            "unexpected error: {error}"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn caps_query_batch_result_bytes() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![
+                QueryInput::Sql(format!("SELECT zeroblob({})", MAX_RESULT_BYTES / 16)),
+                QueryInput::Sql(format!("SELECT zeroblob({})", MAX_RESULT_BYTES / 16)),
+                QueryInput::Sql(format!("SELECT zeroblob({})", MAX_RESULT_BYTES / 16)),
+            ],
+            true,
+        ))
+        .expect_err("the batch result cap must reject large combined results");
+        assert!(
+            error.to_string().contains("batch"),
+            "unexpected error: {error}"
+        );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn caps_query_result_bytes() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "SELECT zeroblob({})",
+                MAX_CELL_BYTES + 1
+            ))],
+            true,
+        ))
+        .expect_err("the value cap must reject oversized values");
+        assert!(
+            error.to_string().contains("byte") || error.to_string().contains("too big"),
+            "unexpected error: {error}"
+        );
+
+        let error = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "SELECT zeroblob({})",
+                MAX_RESULT_BYTES / 16 + 1
+            ))],
+            true,
+        ))
+        .expect_err("the serialized result cap must reject large BLOBs");
+        assert!(
+            error.to_string().contains("result"),
+            "unexpected error: {error}"
         );
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");

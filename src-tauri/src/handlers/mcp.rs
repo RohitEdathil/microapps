@@ -88,8 +88,8 @@ struct RunQueriesParams {
     app_id: String,
     /// SQL statements to run in order. Each is a SQL string or `{ sql, params }`.
     queries: Vec<QueryInput>,
-    /// Run the batch in one transaction. Defaults to true. Set false only for
-    /// statements that cannot run in a transaction, such as `VACUUM`.
+    /// Run the batch in one transaction. Defaults to true. Set false for
+    /// statements that cannot run in a transaction.
     #[serde(default = "default_true")]
     transaction: bool,
     /// Target the app's live database instead of the open edit session's
