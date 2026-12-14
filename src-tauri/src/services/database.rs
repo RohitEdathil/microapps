@@ -34,11 +34,23 @@ pub const DATABASE_FILE: &str = "database.sqlite";
 /// Table that records migrations already applied to a database.
 const MIGRATIONS_TABLE: &str = "_microapps_migrations";
 
+/// Table that stores small runtime-maintained key/value metadata.
+const METADATA_TABLE: &str = "_microapps_metadata";
+
+/// Metadata key recording when the database was last compacted.
+const LAST_COMPACTION_KEY: &str = "last_compaction";
+
 /// Maximum time one query batch may spend executing SQL.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Maximum time one migration batch may spend executing SQL.
 const MIGRATION_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Maximum time automatic compaction may spend executing SQL.
+const COMPACTION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Minimum time between automatic compactions.
+const COMPACTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// SQLite virtual machine instructions between deadline checks.
 const PROGRESS_INTERVAL: i32 = 10_000;
@@ -208,6 +220,35 @@ async fn database_path(ctx: &Context, app_id: &str, session: bool) -> io::Result
 }
 
 fn init_sync(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> {
+    create_system_tables(path)?;
+    let result = run_migrations(path, migrations)?;
+    run_compaction(path)?;
+
+    Ok(result)
+}
+
+fn create_system_tables(path: &Path) -> io::Result<()> {
+    let (connection, _deadline) =
+        open_connection(path, MIGRATION_TIMEOUT).map_err(database_error)?;
+
+    connection
+        .execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (
+                id INTEGER PRIMARY KEY,
+                checksum TEXT NOT NULL,
+                applied_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS {METADATA_TABLE} (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );"
+        ))
+        .map_err(database_error)?;
+
+    Ok(())
+}
+
+fn run_migrations(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> {
     if migrations.len() > MAX_MIGRATIONS {
         return Err(migration_error(format!(
             "a migration batch may contain at most {MAX_MIGRATIONS} migrations"
@@ -225,8 +266,6 @@ fn init_sync(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> 
 
     let (mut connection, deadline) =
         open_connection(path, MIGRATION_TIMEOUT).map_err(database_error)?;
-    create_migrations_table(&connection).map_err(database_error)?;
-
     let applied_migrations = load_applied_migrations(&connection).map_err(database_error)?;
     let max_applied = applied_migrations.keys().max().copied().unwrap_or(0);
 
@@ -288,14 +327,54 @@ fn init_sync(path: &Path, migrations: &[String]) -> io::Result<MigrationResult> 
     })
 }
 
-fn create_migrations_table(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (
-            id INTEGER PRIMARY KEY,
-            checksum TEXT NOT NULL,
-            applied_at INTEGER NOT NULL
-        );"
-    ))
+fn last_compaction_at(connection: &Connection) -> rusqlite::Result<Option<i64>> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT value FROM {METADATA_TABLE} WHERE key = ?1"
+    ))?;
+    let mut rows = statement.query(params![LAST_COMPACTION_KEY])?;
+
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+
+    let value: String = row.get(0)?;
+
+    Ok(value.parse().ok())
+}
+
+fn compaction_due(last_compaction: Option<i64>, now: i64) -> bool {
+    let interval = COMPACTION_INTERVAL.as_millis() as i64;
+
+    match last_compaction {
+        Some(last) if last <= now => now - last >= interval,
+        _ => true,
+    }
+}
+
+/// Compacts the database on a trusted connection without app-issued SQL.
+fn run_compaction(path: &Path) -> io::Result<()> {
+    let (connection, deadline) =
+        open_maintenance_connection(path, COMPACTION_TIMEOUT).map_err(database_error)?;
+    let last_compaction = last_compaction_at(&connection).map_err(database_error)?;
+
+    if !compaction_due(last_compaction, now_millis()) {
+        return Ok(());
+    }
+
+    connection
+        .execute_batch("PRAGMA optimize; VACUUM;")
+        .map_err(|error| database_error(timeout_if_expired(error, deadline)))?;
+    connection
+        .execute(
+            &format!(
+                "INSERT INTO {METADATA_TABLE} (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            ),
+            params![LAST_COMPACTION_KEY, now_millis().to_string()],
+        )
+        .map_err(|error| database_error(timeout_if_expired(error, deadline)))?;
+
+    Ok(())
 }
 
 fn load_applied_migrations(connection: &Connection) -> rusqlite::Result<HashMap<i64, String>> {
@@ -388,9 +467,30 @@ fn collect_results(
 
 /// Opens a connection with defensive configuration and a deadline.
 fn open_connection(path: &Path, timeout: Duration) -> rusqlite::Result<(Connection, Instant)> {
+    let (mut connection, deadline) = open_configured_connection(path, timeout)?;
+    connection.authorizer(Some(authorize))?;
+
+    Ok((connection, deadline))
+}
+
+/// Opens a trusted connection for fixed host-issued maintenance statements.
+fn open_maintenance_connection(
+    path: &Path,
+    timeout: Duration,
+) -> rusqlite::Result<(Connection, Instant)> {
+    let (connection, deadline) = open_configured_connection(path, timeout)?;
+    // VACUUM attaches an internal temporary database, so leave room for it.
+    connection.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 1)?;
+
+    Ok((connection, deadline))
+}
+
+fn open_configured_connection(
+    path: &Path,
+    timeout: Duration,
+) -> rusqlite::Result<(Connection, Instant)> {
     let mut connection = Connection::open(path)?;
     configure(&connection)?;
-    connection.authorizer(Some(authorize))?;
 
     let deadline = Instant::now() + timeout;
     connection.progress_handler(PROGRESS_INTERVAL, Some(move || Instant::now() >= deadline))?;
@@ -1583,6 +1683,149 @@ mod tests {
             error.to_string().contains("result"),
             "unexpected error: {error}"
         );
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn detects_when_compaction_is_due() {
+        let now = 100_000_000_000;
+        let interval = COMPACTION_INTERVAL.as_millis() as i64;
+
+        assert!(compaction_due(None, now));
+        assert!(compaction_due(Some(0), now));
+        assert!(compaction_due(Some(now - interval), now));
+        assert!(!compaction_due(Some(now - interval + 1), now));
+        assert!(compaction_due(Some(now + 1), now));
+    }
+
+    #[test]
+    fn compacts_database_when_last_compaction_is_stale() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+        let path = data_dir.join("apps").join(&app_id).join(DATABASE_FILE);
+        let migration = ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body BLOB);".to_owned()];
+
+        tauri::async_runtime::block_on(init(&ctx, &app_id, false, &migration))
+            .expect("initial init");
+
+        let queries = (0..5)
+            .map(|_| {
+                QueryInput::Sql("INSERT INTO notes (body) VALUES (zeroblob(1000000))".to_owned())
+            })
+            .chain([QueryInput::Sql("DELETE FROM notes".to_owned())])
+            .collect();
+
+        tauri::async_runtime::block_on(run_queries(&ctx, &app_id, false, false, queries, true))
+            .expect("insert and delete rows");
+
+        let size_before = std_fs::metadata(&path).expect("database size").len();
+        assert!(
+            size_before > 1_000_000,
+            "deleted rows should remain in the file before compaction"
+        );
+
+        tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "UPDATE {METADATA_TABLE} SET value = '0' WHERE key = '{LAST_COMPACTION_KEY}'"
+            ))],
+            true,
+        ))
+        .expect("mark compaction stale");
+
+        tauri::async_runtime::block_on(init(&ctx, &app_id, false, &migration))
+            .expect("compact during init");
+
+        let size_after = std_fs::metadata(&path).expect("database size").len();
+        assert!(
+            size_after < size_before / 2,
+            "compaction should shrink the database from {size_before} to {size_after} bytes"
+        );
+
+        let results = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "SELECT value FROM {METADATA_TABLE} WHERE key = '{LAST_COMPACTION_KEY}'"
+            ))],
+            true,
+        ))
+        .expect("read last compaction");
+        let last_compaction: i64 = results[0].rows[0][0]
+            .as_str()
+            .expect("last compaction is stored as text")
+            .parse()
+            .expect("last compaction is a timestamp");
+        assert!(last_compaction > 0);
+
+        std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
+    }
+
+    #[test]
+    fn skips_compaction_until_interval_elapses() {
+        let data_dir = temp_data_dir();
+        let app_id = add_app(&data_dir);
+        let ctx = context(&data_dir);
+        let path = data_dir.join("apps").join(&app_id).join(DATABASE_FILE);
+        let migration = ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body BLOB);".to_owned()];
+        let recent = now_millis().to_string();
+
+        tauri::async_runtime::block_on(init(&ctx, &app_id, false, &migration))
+            .expect("initial init");
+        tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "UPDATE {METADATA_TABLE} SET value = '{recent}' WHERE key = '{LAST_COMPACTION_KEY}'"
+            ))],
+            true,
+        ))
+        .expect("set recent compaction time");
+        tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![
+                QueryInput::Sql("INSERT INTO notes (body) VALUES (zeroblob(1000000))".to_owned()),
+                QueryInput::Sql("DELETE FROM notes".to_owned()),
+            ],
+            true,
+        ))
+        .expect("insert and delete rows");
+
+        let size_before = std_fs::metadata(&path).expect("database size").len();
+
+        tauri::async_runtime::block_on(init(&ctx, &app_id, false, &migration))
+            .expect("init within interval");
+
+        let size_after = std_fs::metadata(&path).expect("database size").len();
+        assert_eq!(
+            size_after, size_before,
+            "a recent compaction should skip another rewrite"
+        );
+
+        let results = tauri::async_runtime::block_on(run_queries(
+            &ctx,
+            &app_id,
+            false,
+            false,
+            vec![QueryInput::Sql(format!(
+                "SELECT value FROM {METADATA_TABLE} WHERE key = '{LAST_COMPACTION_KEY}'"
+            ))],
+            true,
+        ))
+        .expect("read last compaction");
+        assert_eq!(results[0].rows, [vec![Value::String(recent)]]);
 
         std_fs::remove_dir_all(&data_dir).expect("clean up temp data dir");
     }
