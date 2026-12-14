@@ -2,6 +2,7 @@
 name = "microapps"
 version = "0.1.0"
 description = "A Tauri App"
+license = "GPL-3.0-or-later"
 authors = ["you"]
 edition = "2024"
 
