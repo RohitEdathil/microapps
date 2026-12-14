@@ -29,6 +29,10 @@
 
 ## Quick start
 
+Download the latest installer for macOS, Linux, or Windows from the [Releases page](https://github.com/RohitEdathil/microapps/releases), open it, and run microapps.
+
+### Build from source
+
 **Prerequisites:** [Node.js](https://nodejs.org) 20.19+ (or 22.12+), [pnpm](https://pnpm.io), and [Rust](https://www.rust-lang.org/tools/install) stable with [Tauri's system dependencies](https://tauri.app/start/prerequisites/).
 
 ```sh
@@ -38,7 +42,7 @@ pnpm install
 pnpm tauri dev
 ```
 
-Development data lives in `.microapps/` at the repo root, so everything you create stays with the checkout. Run `pnpm tauri build` for a release bundle.
+Development data lives in `.microapps/` at the repo root, so everything you create stays with the checkout. Run `pnpm tauri build` for a local release bundle; tagged versions are built automatically by GitHub Actions.
 
 ### Connect your agent
 
@@ -117,6 +121,17 @@ Read [docs/SECURITY.md](docs/SECURITY.md) for the full trust model and known lim
 Environment overrides: `MICROAPPS_DATA_DIR` sets the data store directory (development uses `.microapps/` via `.cargo/config.toml`), and `MICROAPPS_MCP_ADDR` sets the MCP listen address.
 
 Before opening a pull request, run `cargo fmt`, `cargo test`, and `pnpm build`. Keep bundled resources and skills under `src-tauri/resources/` in sync with runtime changes.
+
+### Releases
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a `v*` tag is pushed. Bump the version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` first, then push a tag:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The workflow builds macOS (Apple Silicon and Intel), Linux, and Windows bundles and publishes them in a GitHub Release for the tag.
 
 ## Contributing and license
 

@@ -1,9 +1,10 @@
 [package]
 name = "microapps"
 version = "0.1.0"
-description = "A Tauri App"
+description = "A local-first desktop app for building small, self-contained apps with a coding agent"
 license = "GPL-3.0-or-later"
-authors = ["you"]
+authors = ["Rohit V"]
+repository = "https://github.com/RohitEdathil/microapps"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

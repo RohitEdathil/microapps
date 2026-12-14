@@ -27,6 +27,7 @@ aligned with the enforced behavior when either changes.
 | Format Rust | `cargo fmt` (in `src-tauri/`) |
 | Run the app | `pnpm tauri dev` |
 | Release build | `pnpm tauri build` |
+| Tagged release | Push a `v*` tag; `.github/workflows/release.yml` builds installers and publishes a GitHub Release |
 
 There is no host UI linter or test runner configured. `pnpm build` runs `tsc`
 and Vite, so it is the type-check and build gate. Keep `cargo fmt` clean and
