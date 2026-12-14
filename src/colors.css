@@ -1,0 +1,132 @@
+:root {
+  /* Surfaces */
+  --color-background: #f6f6f6;
+  --color-surface: #ffffff;
+  --color-surface-app: #ffffff;
+  --color-surface-translucent: rgba(255, 255, 255, 0.6);
+  --color-surface-subtle: rgba(15, 15, 15, 0.06);
+  --color-surface-hover: rgba(15, 15, 15, 0.08);
+  --color-surface-active: rgba(15, 15, 15, 0.12);
+
+  /* Text */
+  --color-text: #0f0f0f;
+  --color-text-label: #4a4a4a;
+  --color-text-muted: #5a5a5a;
+  --color-text-subtle: #6b6b6b;
+  --color-text-on-subtle: #4a4a4a;
+  --color-text-inverse: #ffffff;
+  --color-input-text: #0f0f0f;
+  --color-control-text: #0f0f0f;
+
+  /* Borders */
+  --color-border: rgba(15, 15, 15, 0.1);
+  --color-border-subtle: rgba(15, 15, 15, 0.06);
+  --color-border-strong: rgba(15, 15, 15, 0.16);
+  --color-border-hover: rgba(15, 15, 15, 0.1);
+  --color-border-dashed: #d0d0d0;
+  --color-border-switch: rgba(15, 15, 15, 0.16);
+  --color-border-control: rgba(15, 15, 15, 0.16);
+  --color-border-control-hover: rgba(15, 15, 15, 0.22);
+  --color-border-control-active: rgba(15, 15, 15, 0.28);
+  --color-border-secondary-hover: rgba(15, 15, 15, 0.16);
+
+  /* Controls */
+  --color-control-background: #ffffff;
+  --color-control-active-background: #e2e2e2;
+  --color-input-background: #ffffff;
+  --color-spinner-track: #d4d4d4;
+  --color-switch-track: #d4d4d4;
+  --color-switch-thumb: #ffffff;
+  --color-button-primary-background: #f6f6f6;
+  --color-button-primary-text: #0f0f0f;
+  --color-button-primary-hover: #ececec;
+  --color-button-primary-active: #e2e2e2;
+
+  /* Accent */
+  --color-accent: #396cd8;
+  --color-accent-strong: #2d5bb8;
+  --color-accent-soft: rgba(57, 108, 216, 0.08);
+  --color-accent-ring: rgba(57, 108, 216, 0.2);
+  --color-accent-outline: rgba(57, 108, 216, 0.4);
+  --color-accent-border: rgba(57, 108, 216, 0.7);
+  --color-accent-transparent: rgba(57, 108, 216, 0);
+
+  /* Danger */
+  --color-danger: #b23b3b;
+  --color-danger-hover: #9c3232;
+  --color-danger-active: #872b2b;
+  --color-danger-text: #b23b3b;
+  --color-danger-border: #b23b3b;
+  --color-danger-soft: rgba(178, 59, 59, 0.1);
+  --color-danger-soft-active: rgba(178, 59, 59, 0.16);
+  --color-danger-outline: rgba(178, 59, 59, 0.5);
+
+  /* Shadows */
+  --color-shadow-control: rgba(0, 0, 0, 0.2);
+  --color-shadow-button: rgba(15, 15, 15, 0.12);
+  --color-shadow-thumb: rgba(0, 0, 0, 0.28);
+  --color-shadow-toast: rgba(15, 15, 15, 0.16);
+  --color-shadow-popover: rgba(15, 15, 15, 0.45);
+  --color-shadow-dialog: rgba(15, 15, 15, 0.55);
+  --color-backdrop: rgba(15, 15, 15, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Surfaces */
+    --color-background: #2f2f2f;
+    --color-surface: #1f1f1f;
+    --color-surface-app: #121418;
+    --color-surface-translucent: rgba(31, 31, 31, 0.6);
+    --color-surface-subtle: rgba(255, 255, 255, 0.08);
+    --color-surface-hover: rgba(255, 255, 255, 0.08);
+    --color-surface-active: rgba(255, 255, 255, 0.16);
+
+    /* Text */
+    --color-text: #f6f6f6;
+    --color-text-label: #b0b0b0;
+    --color-text-muted: #b0b0b0;
+    --color-text-subtle: #b0b0b0;
+    --color-text-on-subtle: #d0d0d0;
+    --color-input-text: #ffffff;
+    --color-control-text: #ffffff;
+
+    /* Borders */
+    --color-border: #3a3a3a;
+    --color-border-subtle: rgba(255, 255, 255, 0.08);
+    --color-border-strong: #3a3a3a;
+    --color-border-hover: rgba(255, 255, 255, 0.16);
+    --color-border-dashed: #4a4a4a;
+    --color-border-switch: #4a4a4a;
+    --color-border-secondary-hover: rgba(255, 255, 255, 0.2);
+
+    /* Controls */
+    --color-control-background: #0f0f0f98;
+    --color-control-active-background: #0f0f0f69;
+    --color-input-background: #0f0f0f;
+    --color-spinner-track: #3a3a3a;
+    --color-switch-track: #4a4a4a;
+    --color-switch-thumb: #f6f6f6;
+
+    /* Accent */
+    --color-accent: #24c8db;
+    --color-accent-strong: #6fe3f2;
+    --color-accent-soft: rgba(36, 200, 219, 0.1);
+    --color-accent-ring: rgba(36, 200, 219, 0.2);
+    --color-accent-outline: rgba(36, 200, 219, 0.4);
+    --color-accent-border: rgba(36, 200, 219, 0.7);
+    --color-accent-transparent: rgba(36, 200, 219, 0);
+
+    /* Danger */
+    --color-danger-text: #ff9a9a;
+    --color-danger-border: #dc5a5a;
+    --color-danger-soft: rgba(220, 90, 90, 0.16);
+    --color-danger-outline: rgba(220, 90, 90, 0.6);
+
+    /* Shadows */
+    --color-shadow-toast: rgba(0, 0, 0, 0.45);
+    --color-shadow-popover: rgba(0, 0, 0, 0.9);
+    --color-shadow-dialog: rgba(0, 0, 0, 0.9);
+    --color-backdrop: rgba(0, 0, 0, 0.6);
+  }
+}

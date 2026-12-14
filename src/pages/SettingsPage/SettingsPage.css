@@ -21,7 +21,7 @@
   margin: 0.35rem 0 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.85rem;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   overflow-wrap: anywhere;
   text-align: left;
 }
@@ -38,28 +38,18 @@
 }
 
 .settings-highlighted {
-  background-color: rgba(57, 108, 216, 0.06);
-  box-shadow: 0 0 0 3px rgba(57, 108, 216, 0.2);
+  background-color: var(--color-accent-soft);
+  box-shadow: 0 0 0 3px var(--color-accent-ring);
   animation: settings-item-pulse 1.4s ease-out 2;
 }
 
 @keyframes settings-item-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(57, 108, 216, 0.45);
+    box-shadow: 0 0 0 0 var(--color-accent-outline);
   }
 
   100% {
-    box-shadow: 0 0 0 8px rgba(57, 108, 216, 0);
-  }
-}
-
-@keyframes settings-item-pulse-dark {
-  0% {
-    box-shadow: 0 0 0 0 rgba(36, 200, 219, 0.45);
-  }
-
-  100% {
-    box-shadow: 0 0 0 8px rgba(36, 200, 219, 0);
+    box-shadow: 0 0 0 8px var(--color-accent-transparent);
   }
 }
 
@@ -67,17 +57,5 @@
   .settings-layout {
     flex-direction: column;
     gap: 1.25rem;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .settings-app-id {
-    color: #a8a8a8;
-  }
-
-  .settings-highlighted {
-    background-color: rgba(36, 200, 219, 0.08);
-    box-shadow: 0 0 0 3px rgba(36, 200, 219, 0.2);
-    animation-name: settings-item-pulse-dark;
   }
 }

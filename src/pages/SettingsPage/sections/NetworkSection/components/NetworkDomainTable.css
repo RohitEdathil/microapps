@@ -4,7 +4,7 @@
   align-items: stretch;
   gap: 0.9rem;
   padding: 0.95rem 1rem;
-  border: 1px solid rgba(15, 15, 15, 0.1);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
   outline: none;
   transition:
@@ -14,7 +14,7 @@
 }
 
 .network-settings-item.settings-highlighted {
-  border-color: rgba(57, 108, 216, 0.7);
+  border-color: var(--color-accent-border);
 }
 
 .network-settings-header {
@@ -33,7 +33,7 @@
 
 .network-settings-text p {
   margin: 0;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   font-size: 0.84rem;
   line-height: 1.45;
 }
@@ -48,7 +48,7 @@
 
 .network-domain-empty {
   margin: 0;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   font-size: 0.84rem;
 }
 
@@ -65,8 +65,8 @@
 
 .network-table th {
   padding: 0 0.65rem 0.5rem;
-  border-bottom: 1px solid rgba(15, 15, 15, 0.1);
-  color: #6b6b6b;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-subtle);
   font-size: 0.74rem;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -80,7 +80,7 @@
 
 .network-table td {
   padding: 0.7rem 0.65rem;
-  border-bottom: 1px solid rgba(15, 15, 15, 0.08);
+  border-bottom: 1px solid var(--color-border-subtle);
   vertical-align: middle;
 }
 
@@ -101,7 +101,7 @@
 }
 
 .network-table-empty {
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   font-size: 0.84rem;
 }
 
@@ -121,8 +121,8 @@
 .network-secret-chip {
   padding: 0.1rem 0.5rem;
   border-radius: 4px;
-  background-color: rgba(15, 15, 15, 0.07);
-  color: #4a4a4a;
+  background-color: var(--color-surface-hover);
+  color: var(--color-text-on-subtle);
   font-size: 0.78rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -136,35 +136,5 @@
 
   .network-settings-header > .button {
     align-self: flex-start;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .network-settings-item {
-    border-color: #3a3a3a;
-  }
-
-  .network-settings-item.settings-highlighted {
-    border-color: rgba(36, 200, 219, 0.7);
-  }
-
-  .network-settings-text p,
-  .network-domain-empty,
-  .network-table th,
-  .network-table-empty {
-    color: #a8a8a8;
-  }
-
-  .network-table th {
-    border-bottom-color: #3a3a3a;
-  }
-
-  .network-table td {
-    border-bottom-color: #3a3a3a;
-  }
-
-  .network-secret-chip {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #d0d0d0;
   }
 }

@@ -2,15 +2,15 @@
   box-sizing: border-box;
   width: min(100% - 2rem, 28rem);
   padding: 0;
-  border: 1px solid rgba(15, 15, 15, 0.1);
+  border: 1px solid var(--color-border);
   border-radius: 14px;
-  background-color: #ffffff;
+  background-color: var(--color-surface);
   color: inherit;
-  box-shadow: 0 24px 60px -24px rgba(15, 15, 15, 0.55);
+  box-shadow: 0 24px 60px -24px var(--color-shadow-dialog);
 }
 
 .dialog::backdrop {
-  background-color: rgba(15, 15, 15, 0.45);
+  background-color: var(--color-backdrop);
 }
 
 .dialog-form {
@@ -51,7 +51,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  color: #4a4a4a;
+  color: var(--color-text-label);
   font-size: 0.82rem;
   font-weight: 600;
 }
@@ -61,10 +61,10 @@
   box-sizing: border-box;
   width: 100%;
   padding: 0.55em 0.8em;
-  border: 1px solid rgba(15, 15, 15, 0.16);
+  border: 1px solid var(--color-border-strong);
   border-radius: 8px;
-  background-color: #ffffff;
-  color: #0f0f0f;
+  background-color: var(--color-input-background);
+  color: var(--color-input-text);
   font-family: inherit;
   font-size: 0.95rem;
   box-shadow: none;
@@ -78,55 +78,18 @@
 
 .dialog-field input:focus,
 .dialog-field textarea:focus {
-  border-color: #396cd8;
+  border-color: var(--color-accent);
   outline: none;
-  box-shadow: 0 0 0 3px rgba(57, 108, 216, 0.18);
+  box-shadow: 0 0 0 3px var(--color-accent-ring);
 }
 
 .dialog-message {
   margin: 0;
-  color: #5a5a5a;
+  color: var(--color-text-muted);
   font-size: 0.92rem;
   line-height: 1.55;
 }
 
 .dialog-message strong {
-  color: #0f0f0f;
-}
-
-@media (prefers-color-scheme: dark) {
-  .dialog {
-    border-color: #3a3a3a;
-    background-color: #1f1f1f;
-    box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.9);
-  }
-
-  .dialog::backdrop {
-    background-color: rgba(0, 0, 0, 0.6);
-  }
-
-  .dialog-field {
-    color: #b0b0b0;
-  }
-
-  .dialog-field input,
-  .dialog-field textarea {
-    border-color: #3a3a3a;
-    background-color: #0f0f0f;
-    color: #ffffff;
-  }
-
-  .dialog-field input:focus,
-  .dialog-field textarea:focus {
-    border-color: #24c8db;
-    box-shadow: 0 0 0 3px rgba(36, 200, 219, 0.2);
-  }
-
-  .dialog-message {
-    color: #b0b0b0;
-  }
-
-  .dialog-message strong {
-    color: #f6f6f6;
-  }
+  color: var(--color-text);
 }

@@ -8,10 +8,10 @@
   top: calc(100% + 0.35rem);
   z-index: 20;
   box-sizing: border-box;
-  border: 1px solid rgba(15, 15, 15, 0.1);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background-color: #ffffff;
-  box-shadow: 0 12px 28px -12px rgba(15, 15, 15, 0.45);
+  background-color: var(--color-surface);
+  box-shadow: 0 12px 28px -12px var(--color-shadow-popover);
 }
 
 .popover-panel-start {
@@ -20,12 +20,4 @@
 
 .popover-panel-end {
   right: 0;
-}
-
-@media (prefers-color-scheme: dark) {
-  .popover-panel {
-    border-color: #3a3a3a;
-    background-color: #1f1f1f;
-    box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.9);
-  }
 }

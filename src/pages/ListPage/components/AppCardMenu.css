@@ -12,7 +12,7 @@
   height: 1.8rem;
   padding: 0;
   border-radius: 999px;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   opacity: 0.65;
   transition:
     background-color 160ms ease,
@@ -22,13 +22,13 @@
 
 .app-card-menu .app-card-menu-trigger:hover {
   border-color: transparent;
-  background-color: rgba(15, 15, 15, 0.07);
-  color: #0f0f0f;
+  background-color: var(--color-surface-hover);
+  color: var(--color-text);
   opacity: 1;
 }
 
 .app-card-menu .app-card-menu-trigger:active {
-  background-color: rgba(15, 15, 15, 0.12);
+  background-color: var(--color-surface-active);
 }
 
 .app-card-menu .app-card-menu-trigger:focus-visible,
@@ -64,48 +64,17 @@
 .app-card-menu-popover .app-card-menu-item:hover,
 .app-card-menu-popover .app-card-menu-item:focus-visible {
   border-color: transparent;
-  background-color: rgba(15, 15, 15, 0.07);
+  background-color: var(--color-surface-hover);
   color: inherit;
 }
 
 .app-card-menu-popover .app-card-menu-item-danger:hover,
 .app-card-menu-popover .app-card-menu-item-danger:focus-visible {
-  background-color: rgba(178, 59, 59, 0.1);
-  color: #b23b3b;
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger-text);
 }
 
 .app-card-menu-popover .app-card-menu-item-danger:focus-visible {
-  outline: 2px solid rgba(178, 59, 59, 0.5);
+  outline: 2px solid var(--color-danger-outline);
   outline-offset: -2px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .app-card-menu .app-card-menu-trigger {
-    color: #b0b0b0;
-  }
-
-  .app-card-menu .app-card-menu-trigger:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #f6f6f6;
-  }
-
-  .app-card-menu .app-card-menu-trigger:active {
-    background-color: rgba(255, 255, 255, 0.16);
-  }
-
-  .app-card-menu-popover .app-card-menu-item:hover,
-  .app-card-menu-popover .app-card-menu-item:focus-visible {
-    background-color: rgba(255, 255, 255, 0.08);
-    color: inherit;
-  }
-
-  .app-card-menu-popover .app-card-menu-item-danger:hover,
-  .app-card-menu-popover .app-card-menu-item-danger:focus-visible {
-    background-color: rgba(220, 90, 90, 0.16);
-    color: #ff9a9a;
-  }
-
-  .app-card-menu-popover .app-card-menu-item-danger:focus-visible {
-    outline-color: rgba(220, 90, 90, 0.6);
-  }
 }

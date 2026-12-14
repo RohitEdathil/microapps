@@ -20,49 +20,50 @@
 .button-primary,
 .button-danger {
   border-color: transparent;
-  color: #ffffff;
-  box-shadow: 0 2px 2px rgba(15, 15, 15, 0.12);
+  box-shadow: 0 2px 2px var(--color-shadow-button);
 }
 
 .button-primary {
-  border-color: rgba(15, 15, 15, 0.14);
-  background-color: #f6f6f6;
-  color: #0f0f0f;
+  border-color: var(--color-border-control);
+  background-color: var(--color-button-primary-background);
+  color: var(--color-button-primary-text);
 }
 
 .button-primary:hover {
-  border-color: rgba(15, 15, 15, 0.22);
-  background-color: #ececec;
+  border-color: var(--color-border-control-hover);
+  background-color: var(--color-button-primary-hover);
 }
 
 .button-primary:active {
-  border-color: rgba(15, 15, 15, 0.28);
-  background-color: #e2e2e2;
+  border-color: var(--color-border-control-active);
+  background-color: var(--color-button-primary-active);
 }
 
 .button-danger {
-  background-color: #b23b3b;
+  background-color: var(--color-danger);
+  color: var(--color-text-inverse);
 }
 
 .button-danger:hover {
   border-color: transparent;
-  background-color: #9c3232;
+  background-color: var(--color-danger-hover);
 }
 
 .button-danger:active {
   border-color: transparent;
-  background-color: #872b2b;
+  background-color: var(--color-danger-active);
 }
 
 .button-secondary {
   border-color: transparent;
   background-color: transparent;
+  color: inherit;
   box-shadow: none;
 }
 
 .button-secondary:hover {
-  border-color: rgba(15, 15, 15, 0.18);
-  background-color: rgba(15, 15, 15, 0.04);
+  border-color: var(--color-border-secondary-hover);
+  background-color: var(--color-surface-hover);
 }
 
 .button-primary:disabled,
@@ -75,19 +76,6 @@
 .button-primary:focus-visible,
 .button-danger:focus-visible,
 .button-secondary:focus-visible {
-  outline: 3px solid rgba(57, 108, 216, 0.35);
+  outline: 3px solid var(--color-accent-outline);
   outline-offset: 2px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .button-secondary {
-    border-color: transparent;
-    background-color: transparent;
-    color: inherit;
-  }
-
-  .button-secondary:hover {
-    border-color: rgba(255, 255, 255, 0.2);
-    background-color: rgba(255, 255, 255, 0.08);
-  }
 }

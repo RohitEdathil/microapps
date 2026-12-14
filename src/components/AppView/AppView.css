@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #ffffff;
+  background-color: var(--color-surface-app);
 }
 
 .app-view {
@@ -15,14 +15,14 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background-color: #ffffff;
+  background-color: var(--color-surface-app);
 }
 
 .app-view-error,
 .app-view-loading {
   align-items: center;
   justify-content: center;
-  background-color: #f6f6f6;
+  background-color: var(--color-background);
 }
 
 /* The iframe owns the remaining viewport. */
@@ -30,7 +30,7 @@
   position: relative;
   flex: 1 1 auto;
   overflow: hidden;
-  background-color: #ffffff;
+  background-color: var(--color-surface-app);
 }
 
 .app-view-iframe {
@@ -38,7 +38,7 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background-color: #ffffff;
+  background-color: var(--color-surface-app);
 }
 
 .app-view-frame-loading {
@@ -49,8 +49,8 @@
   align-items: center;
   justify-content: center;
   gap: 0.6rem;
-  background-color: #f6f6f6;
-  color: #6b6b6b;
+  background-color: var(--color-background);
+  color: var(--color-text-subtle);
   font-size: 0.9rem;
 }
 
@@ -68,14 +68,14 @@
 
 .app-view-status p {
   margin: 0;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
 }
 
 .app-view-spinner {
   width: 1.1rem;
   height: 1.1rem;
-  border: 2px solid #d7d7d7;
-  border-top-color: #396cd8;
+  border: 2px solid var(--color-spinner-track);
+  border-top-color: var(--color-accent);
   border-radius: 50%;
   animation: app-view-spin 700ms linear infinite;
 }
@@ -83,36 +83,5 @@
 @keyframes app-view-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .app-window,
-  .app-view {
-    background-color: #121418;
-  }
-
-  .app-view-error,
-  .app-view-loading {
-    background-color: #2f2f2f;
-  }
-
-  .app-view-frame,
-  .app-view-iframe {
-    background-color: #121418;
-  }
-
-  .app-view-frame-loading {
-    background-color: #2f2f2f;
-    color: #b0b0b0;
-  }
-
-  .app-view-status p {
-    color: #b0b0b0;
-  }
-
-  .app-view-spinner {
-    border-color: #3a3a3a;
-    border-top-color: #24c8db;
   }
 }

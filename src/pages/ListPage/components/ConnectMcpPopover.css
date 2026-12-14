@@ -19,13 +19,13 @@
 
 .connect-mcp p {
   margin: 0;
-  color: #5a5a5a;
+  color: var(--color-text-muted);
   font-size: 0.85rem;
   line-height: 1.5;
 }
 
 .connect-mcp-label {
-  color: #4a4a4a;
+  color: var(--color-text-on-subtle);
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -35,8 +35,8 @@
 .connect-mcp-endpoint,
 .connect-mcp-snippet {
   border-radius: 8px;
-  background-color: rgba(15, 15, 15, 0.05);
-  color: #0f0f0f;
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -61,20 +61,4 @@
 .connect-mcp-note code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.95em;
-}
-
-@media (prefers-color-scheme: dark) {
-  .connect-mcp p {
-    color: #b0b0b0;
-  }
-
-  .connect-mcp-label {
-    color: #d0d0d0;
-  }
-
-  .connect-mcp-endpoint,
-  .connect-mcp-snippet {
-    background-color: rgba(255, 255, 255, 0.08);
-    color: #f6f6f6;
-  }
 }

@@ -6,7 +6,7 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 0.25rem 0.6rem;
-  border-bottom: 1px solid rgba(15, 15, 15, 0.07);
+  border-bottom: 1px solid var(--color-border-subtle);
   background-color: transparent;
 }
 
@@ -16,7 +16,7 @@
   gap: 0.4rem;
   min-width: 0;
   overflow: hidden;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   font-size: 0.75rem;
   font-weight: 500;
   text-overflow: ellipsis;
@@ -26,14 +26,4 @@
 .session-toolbar-label svg {
   flex: 0 0 auto;
   opacity: 0.7;
-}
-
-@media (prefers-color-scheme: dark) {
-  .session-toolbar {
-    border-bottom-color: rgba(255, 255, 255, 0.07);
-  }
-
-  .session-toolbar-label {
-    color: #b0b0b0;
-  }
 }

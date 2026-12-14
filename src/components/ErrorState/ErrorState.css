@@ -36,7 +36,7 @@
 
 .error-state-card .error-state-message,
 .error-state-page .error-state-message {
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
 }
 
 .error-state-page {
@@ -50,11 +50,4 @@
 
 .error-state-page .error-state-action {
   justify-content: center;
-}
-
-@media (prefers-color-scheme: dark) {
-  .error-state-card .error-state-message,
-  .error-state-page .error-state-message {
-    color: #b0b0b0;
-  }
 }

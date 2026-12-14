@@ -1,8 +1,8 @@
 .settings-panel {
   padding: 1.4rem;
-  border: 1px solid rgba(15, 15, 15, 0.1);
+  border: 1px solid var(--color-border);
   border-radius: 14px;
-  background-color: #ffffff;
+  background-color: var(--color-surface);
 }
 
 .settings-panel-header {
@@ -17,18 +17,7 @@
 
 .settings-panel-header p {
   margin: 0;
-  color: #5a5a5a;
+  color: var(--color-text-muted);
   font-size: 0.9rem;
   line-height: 1.5;
-}
-
-@media (prefers-color-scheme: dark) {
-  .settings-panel {
-    border-color: #3a3a3a;
-    background-color: #1f1f1f;
-  }
-
-  .settings-panel-header p {
-    color: #b0b0b0;
-  }
 }

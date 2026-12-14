@@ -12,26 +12,26 @@
   width: 100%;
   padding: 0.5rem 0.7rem;
   border-radius: 8px;
-  color: #5a5a5a;
+  color: var(--color-text-muted);
   font-size: 0.88rem;
   text-align: left;
 }
 
 .settings-nav-item:hover {
   border-color: transparent;
-  background-color: rgba(15, 15, 15, 0.05);
-  color: #0f0f0f;
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
 }
 
 .settings-nav-item-active,
 .settings-nav-item-active:hover {
   border-color: transparent;
-  background-color: rgba(57, 108, 216, 0.11);
-  color: #2d5bb8;
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-strong);
 }
 
 .settings-nav-item:focus-visible {
-  outline: 2px solid rgba(57, 108, 216, 0.4);
+  outline: 2px solid var(--color-accent-outline);
   outline-offset: 1px;
 }
 
@@ -46,22 +46,5 @@
 
   .settings-nav-item {
     width: auto;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .settings-nav-item {
-    color: #b0b0b0;
-  }
-
-  .settings-nav-item:hover {
-    background-color: rgba(255, 255, 255, 0.07);
-    color: #f6f6f6;
-  }
-
-  .settings-nav-item-active,
-  .settings-nav-item-active:hover {
-    background-color: rgba(36, 200, 219, 0.12);
-    color: #6fe3f2;
   }
 }

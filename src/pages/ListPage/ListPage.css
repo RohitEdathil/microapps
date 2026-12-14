@@ -67,16 +67,16 @@
   flex-direction: column;
   box-sizing: border-box;
   min-height: 15rem;
-  border: 1px solid rgba(15, 15, 15, 0.1);
+  border: 1px solid var(--color-border);
   border-radius: 14px;
-  background-color: #ffffff;
+  background-color: var(--color-surface);
   color: inherit;
   text-decoration: none;
   transition: border-color 160ms ease;
 }
 
 .app-card:hover {
-  border-color: rgba(57, 108, 216, 0.35);
+  border-color: var(--color-accent-outline);
 }
 
 .app-card:hover,
@@ -93,12 +93,12 @@
 }
 
 .app-card-link:focus-visible {
-  outline: 3px solid rgba(57, 108, 216, 0.35);
+  outline: 3px solid var(--color-accent-outline);
   outline-offset: -3px;
 }
 
 .app-card-link:hover h2 {
-  color: #396cd8;
+  color: var(--color-accent);
 }
 
 .app-card-banner {
@@ -106,7 +106,7 @@
   height: var(--app-card-banner-height);
   overflow: hidden;
   border-radius: 13px 13px 0 0;
-  border-bottom: 1px solid rgba(15, 15, 15, 0.06);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .app-card-banner img {
@@ -145,23 +145,23 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   margin: 0;
-  color: #5a5a5a;
+  color: var(--color-text-muted);
   font-size: 0.92rem;
   line-height: 1.5;
 }
 
 .app-last-viewed {
   margin: auto 0 0;
-  color: #7a7a7a;
+  color: var(--color-text-subtle);
   font-size: 0.75rem;
   line-height: 1.2;
 }
 
 .empty-state {
   padding: 3rem 1.5rem;
-  border: 1px dashed #d0d0d0;
+  border: 1px dashed var(--color-border-dashed);
   border-radius: 14px;
-  background-color: rgba(255, 255, 255, 0.6);
+  background-color: var(--color-surface-translucent);
   text-align: center;
 }
 
@@ -172,7 +172,7 @@
 
 .empty-state p {
   margin: 0;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
 }
 
 .empty-state .button {
@@ -189,22 +189,22 @@
   gap: 0.75rem;
   min-height: 14rem;
   padding: 2rem;
-  border: 1px solid rgba(15, 15, 15, 0.1);
+  border: 1px solid var(--color-border);
   border-radius: 14px;
-  background-color: #ffffff;
+  background-color: var(--color-surface);
   text-align: center;
 }
 
 .status-card p {
   margin: 0;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
 }
 
 .spinner {
   width: 1.1rem;
   height: 1.1rem;
-  border: 2px solid #d7d7d7;
-  border-top-color: #396cd8;
+  border: 2px solid var(--color-spinner-track);
+  border-top-color: var(--color-accent);
   border-radius: 50%;
   animation: spin 700ms linear infinite;
 }
@@ -216,47 +216,9 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .app-description,
-  .empty-state p,
-  .status-card p {
-    color: #b0b0b0;
-  }
-
-  .app-last-viewed {
-    color: #8f8f8f;
-  }
-
-  .app-card,
-  .status-card {
-    border-color: #3a3a3a;
-    background-color: #1f1f1f;
-  }
-
-  .app-card-banner {
-    border-bottom-color: rgba(255, 255, 255, 0.06);
-  }
-
   .status-card {
     box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.2),
-      0 12px 32px -22px rgba(0, 0, 0, 0.9);
-  }
-
-  .app-card:hover {
-    border-color: rgba(36, 200, 219, 0.45);
-  }
-
-  .app-card-link:hover h2 {
-    color: #24c8db;
-  }
-
-  .empty-state {
-    border-color: #4a4a4a;
-    background-color: rgba(31, 31, 31, 0.6);
-  }
-
-  .spinner {
-    border-color: #3a3a3a;
-    border-top-color: #24c8db;
+      0 1px 2px var(--color-shadow-control),
+      0 12px 32px -22px var(--color-shadow-popover);
   }
 }

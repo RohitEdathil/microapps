@@ -4,7 +4,7 @@
   gap: 0.75rem;
   margin-bottom: 1.5rem;
   padding-bottom: 0.3rem;
-  border-bottom: 1px solid rgba(15, 15, 15, 0.1);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .app-toolbar-search {
@@ -72,18 +72,18 @@
   border: 1px solid transparent;
   border-radius: 999px;
   background-color: transparent;
-  color: #6b6b6b;
+  color: var(--color-text-subtle);
   box-shadow: none;
 }
 
 .app-toolbar .app-toolbar-clear:hover {
-  border-color: rgba(15, 15, 15, 0.12);
-  background-color: rgba(15, 15, 15, 0.06);
-  color: #0f0f0f;
+  border-color: var(--color-border-hover);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
 }
 
 .app-toolbar .app-toolbar-clear:active {
-  background-color: rgba(15, 15, 15, 0.12);
+  background-color: var(--color-surface-active);
 }
 
 .app-toolbar .app-toolbar-sort-trigger {
@@ -93,7 +93,7 @@
   border: 0;
   border-radius: 9px;
   background-color: transparent;
-  color: #0f0f0f;
+  color: var(--color-text);
   font-size: 0.88rem;
   font-weight: 500;
   white-space: nowrap;
@@ -103,11 +103,11 @@
 .app-toolbar .app-toolbar-sort-trigger:hover {
   border-color: transparent;
   background-color: transparent;
-  color: #396cd8;
+  color: var(--color-accent);
 }
 
 .app-toolbar .app-toolbar-sort-trigger:active {
-  background-color: rgba(15, 15, 15, 0.06);
+  background-color: var(--color-surface-subtle);
 }
 
 .app-toolbar-sort-menu {
@@ -136,12 +136,12 @@
 .app-toolbar-sort-menu .app-toolbar-sort-option:hover,
 .app-toolbar-sort-menu .app-toolbar-sort-option:focus-visible {
   border-color: transparent;
-  background-color: rgba(15, 15, 15, 0.07);
+  background-color: var(--color-surface-hover);
   color: inherit;
 }
 
 .app-toolbar-sort-menu .app-toolbar-sort-option[aria-checked="true"] {
-  color: #396cd8;
+  color: var(--color-accent);
 }
 
 .app-toolbar-sort-option-check {
@@ -157,54 +157,5 @@
 
   .app-toolbar-search {
     max-width: none;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .app-toolbar {
-    border-bottom-color: #3a3a3a;
-  }
-
-  .app-toolbar-search input {
-    background-color: transparent;
-    color: inherit;
-  }
-
-  .app-toolbar .app-toolbar-clear {
-    color: #b0b0b0;
-  }
-
-  .app-toolbar .app-toolbar-clear:hover {
-    border-color: rgba(255, 255, 255, 0.14);
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #f6f6f6;
-  }
-
-  .app-toolbar .app-toolbar-clear:active {
-    background-color: rgba(255, 255, 255, 0.16);
-  }
-
-  .app-toolbar .app-toolbar-sort-trigger {
-    background-color: transparent;
-    color: #f6f6f6;
-  }
-
-  .app-toolbar .app-toolbar-sort-trigger:hover {
-    border-color: transparent;
-    background-color: transparent;
-    color: #24c8db;
-  }
-
-  .app-toolbar .app-toolbar-sort-trigger:active {
-    background-color: rgba(255, 255, 255, 0.08);
-  }
-
-  .app-toolbar-sort-menu .app-toolbar-sort-option:hover,
-  .app-toolbar-sort-menu .app-toolbar-sort-option:focus-visible {
-    background-color: rgba(255, 255, 255, 0.08);
-  }
-
-  .app-toolbar-sort-menu .app-toolbar-sort-option[aria-checked="true"] {
-    color: #24c8db;
   }
 }
