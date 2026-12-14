@@ -498,7 +498,12 @@ local data, not source changes.
   ad-hoc UI markup.
 - Prefer adding a page under `src/pages/` and a route in `router.ts` over
   putting logic in `App.tsx`.
-- `README.md` is user-maintained. Do not modify it unless explicitly asked.
+- Keep documentation in sync in the same change: any change to behavior, setup,
+  architecture, security, MCP tools, settings, platform APIs, or bundled
+  resources must update the relevant `README.md`, `docs/`, or skill. Do not
+  leave documentation updates for a follow-up.
+- `README.md` is user-facing; do not make style-only or structural edits unless
+  explicitly asked.
 - Do not edit generated or local-only paths: `dist/`, `node_modules/`,
   `.microapps/`, and `src-tauri/target/`.
 - Runtime-owned assets live under `src-tauri/resources/platform` and are
