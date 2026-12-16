@@ -131,9 +131,22 @@ git push origin v0.2.0
 
 The workflow builds macOS (Apple Silicon and Intel), Linux, and Windows bundles and publishes them in a GitHub Release for the tag.
 
+## Potential roadmap
+
+These are some ideas I have for future development if the project goes well. They are not promises, and the order may change.
+
+- **Screenshot tooling** — let the agent see what it built.
+- **Plugin system** — extend the runtime with plugins.
+- **Connectors** — connect apps to external services over MCP.
+- **App assets** — support bundled images, fonts, and other files in apps.
+
 ## Contributing and license
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). microapps is free software licensed under [GPL-3.0-or-later](LICENSE).
+
+## Footnotes
+
+> **macOS:** Release builds are not signed or notarized, so Gatekeeper will block the first launch. Open the app from System Settings → Privacy & Security → **Open Anyway** (on older macOS versions, right-click the app and choose **Open**).
 
 > **Help wanted: Windows and Linux.** I couldn't test this on Windows as I don't have a machine at hand, so if someone could help test it on Windows (and Linux), that would be great — bonus points if you fix any issues you find on those platforms!
 
