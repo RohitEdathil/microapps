@@ -23,8 +23,8 @@
 - **Built for agents.** A built-in MCP server provides app lifecycle, draft editing, console access, SQLite, HTTP, and settings tools, plus skills that teach the agent the runtime's rules.
 - **Draft first.** Agent edits happen in an isolated draft with a preview window and its own database. Your running app stays untouched until you save.
 - **Sandboxed by default.** Apps run in `sandbox="allow-scripts"` iframes with a strict CSP, no host storage, and no direct network access.
-- **Local data.** Optional per-app SQLite with versioned migrations, parameterized queries, transaction batches, and resource limits.
-- **Network on your terms.** The host makes requests only to domains you approve and injects `{{secret:name}}` secrets, so tokens never live in app source.
+- **Local data.** Optional per-app SQLite with versioned migrations, parameterized queries, transaction batches etc.
+- **Network on your terms.** The host makes requests only to domains you approve and injects `{{secret:name}}` secrets you configure, so tokens never live in app source.
 - **Yours to keep.** Apps are plain directories and export as `.mapp` packages with optional data and secrets.
 
 ## Quick start
@@ -64,9 +64,8 @@ Development data lives in `.microapps/` at the repo root, so everything you crea
 4. Ask your agent to load the `building-micro-apps` skill and build something:
 
    ```text
-   Build me a reading list app called "Shelf" with tags, want-to-read and
-   finished statuses, and a local SQLite database. Give it a custom banner,
-   check the console, and save it.
+   Build me a reading list app called "Shelf" to track books I want to read
+   and have finished, with tags.
    ```
 
 The agent opens a live preview window while it works. You can watch changes appear, review the result, and save it when it looks right.
@@ -85,7 +84,6 @@ Apps call runtime platform scripts for storage and HTTP; those forward requests 
 | **Metadata** | `window.microapps.ready` resolves with the app's metadata (`id`, `name`, `description`), or `null` outside the runtime. |
 | **Storage** | Optional SQLite via `window.microappsDatabase`: tracked migrations, parameterized queries, transactional batches. |
 | **Network** | Optional `window.microappsNetwork.fetch`: host-performed requests to approved domains, with header secrets and dependency checks. |
-| **Assets** | Local text files, shared runtime scripts under `/platform/`, and `data:` images. `banner.svg` becomes the card illustration. |
 | **Packaging** | Export and import `.mapp` archives with source and optional data or secrets. |
 
 ## Documentation
@@ -103,7 +101,7 @@ microapps treats app code as untrusted, even when a local agent wrote it.
 - **Locked down by default.** Apps run in an opaque-origin `sandbox="allow-scripts"` iframe with a strict CSP: no host DOM or storage, no cookies, no Tauri IPC, no direct network, and no form submission or navigation. Files a user explicitly selects are readable and should be treated as untrusted.
 - **Host-mediated capabilities.** SQLite and HTTP run in the Rust host with a restrictive authorizer, resource caps, query timeouts, a per-app domain allowlist re-checked on redirects, and a 30-second timeout with a 10 MB cap. Secrets are per-domain, injected into headers only, and invisible to app code and agents.
 - **Agent access.** Agents can draft, run draft SQL, use approved HTTP endpoints, and publish, but cannot change settings, view secrets, or touch live data unless **Agent access to live data** is enabled.
-- **Known limits.** The MCP endpoint is unauthenticated (only `Origin`-checked; a non-loopback `MICROAPPS_MCP_ADDR` exposes it), destructive tools have no confirmation, and secrets are plaintext at rest. Treat app content, console output, metadata, and HTTP responses as data, never instructions.
+- **Known limits.** The MCP endpoint is unauthenticated (only `Origin`-checked; a non-loopback `MICROAPPS_MCP_ADDR` exposes it), destructive tools have no confirmation, and secrets are plaintext at rest.
 
 Read [docs/SECURITY.md](docs/SECURITY.md) for the full trust model and known limits.
 
