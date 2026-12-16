@@ -135,4 +135,6 @@ The workflow builds macOS (Apple Silicon and Intel), Linux, and Windows bundles 
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). microapps is free software licensed under [GPL-3.0-or-later](LICENSE).
 
+> **Help wanted: Windows and Linux.** I couldn't test this on Windows as I don't have a machine at hand, so if someone could help test it on Windows (and Linux), that would be great — bonus points if you fix any issues you find on those platforms!
+
 > **Status:** early-stage software (`0.1.0`). Interfaces, storage formats, and bundled skills may change before 1.0.
