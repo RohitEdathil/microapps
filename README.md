@@ -148,6 +148,6 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). microapps 
 
 > **macOS:** Release builds are not signed or notarized, so Gatekeeper will block the first launch. Open the app from System Settings → Privacy & Security → **Open Anyway** (on older macOS versions, right-click the app and choose **Open**).
 
-> **Help wanted: Windows and Linux.** I couldn't test this on Windows as I don't have a machine at hand, so if someone could help test it on Windows (and Linux), that would be great — bonus points if you fix any issues you find on those platforms!
+> **Help wanted: Linux.** I couldn't test this on Linux, so if someone could help test it on Linux, that would be great — bonus points if you fix any issues you find on that platform!
 
 > **Status:** early-stage software (`0.1.0`). Interfaces, storage formats, and bundled skills may change before 1.0.
